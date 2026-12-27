@@ -61,7 +61,7 @@ class Editor:
         return "drawtext=" + ":".join(opts)
 
     def build(self, raw: Path, segments: list[Segment], title: str, author: str | None, mapname: str,
-              out: Path, music: Path | None = None, music_volume: float = 0.22, outro_seconds: float = 6.0,
+              out: Path, music: Path | None = None, music_volume: float = 0.22, game_sound: bool = True, outro_seconds: float = 6.0,
               gameplay_label: str = "Gameplay", vcodec: str = "-c:v libx264 -preset medium -crf 19 -pix_fmt yuv420p",
               link: str = "wolffiles.eu", intro: Path | None = None) -> Path:
         info = probe(self.ffprobe, raw)
@@ -117,9 +117,13 @@ class Editor:
         inputs = ["-i", str(raw)]
         if music:
             inputs += ["-stream_loop", "-1", "-i", str(music)]
+            if not game_sound:
+                # Nur Musik: Spielton stumm, Musik in voller Lautstärke
+                lines.append("[ca]volume=0[cq]")
+                music_volume = 0.9
             lines.append(f"[1:a]volume={music_volume},afade=t=in:st=0:d=2,afade=t=out:st={max(0, total - 4):.2f}:d=4,"
                          f"atrim=duration={total:.3f}[mus]")
-            lines.append("[ca][mus]amix=inputs=2:duration=first:dropout_transition=0:normalize=0[ma]")
+            lines.append(("[ca]" if game_sound else "[cq]") + "[mus]amix=inputs=2:duration=first:dropout_transition=0:normalize=0[ma]")
         else:
             lines.append("[ca]anull[ma]")
         if intro and intro.exists():

@@ -122,6 +122,16 @@ INTRO, VORSCHAUBILD, BESCHREIBUNG
   unter [youtube] beschreibung, Platzhalter stehen darüber.
 
 
+MUSIK
+-----
+- MP3s in den Ordner „musik“ legen – pro Video wird einer zufällig gewählt.
+- Das Video wird so lang wie der Song (Überflug und Bot-Gameplay im Verhältnis
+  90:150). Abschalten: [musik] laenge_nach_musik = false.
+- Standard: nur Musik, kein Spielton. Spielton wieder dazu:
+  [musik] spielsound = true  (Musik dann leise darunter, „lautstaerke“).
+- Ohne Songs im Ordner gibt es den normalen Spielton.
+
+
 TEMPO
 -----
 Das Programm kodiert das Video mit der Grafikkarte, wenn möglich (NVIDIA NVENC,

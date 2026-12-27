@@ -49,7 +49,9 @@ anzahl = 12                  # 6 gegen 6
 
 [musik]
 # MP3/OGG/WAV in den Ordner "musik" legen – pro Video wird eine zufällig gewählt
-lautstaerke = 0.22
+spielsound = false           # false = nur Musik (kein Spielton). true = Spielton + Musik leise darunter
+lautstaerke = 0.22           # Musik-Lautstärke, wenn spielsound = true
+laenge_nach_musik = true     # Videolänge = Länge des zufällig gewählten Songs (Überflug/Gameplay im selben Verhältnis)
 
 [youtube]
 hochladen = true
@@ -154,7 +156,7 @@ def process(src: Path, base: Path, cfg: dict, log) -> list[Path]:
         prefer_dgpu(ff)
     v = cfg["video"]
     w, h, fps = int(v["breite"]), int(v["hoehe"]), int(v["fps"])
-    fly, play = float(v["ueberflug_sekunden"]), float(v["gameplay_sekunden"])
+    fly0, play0 = float(v["ueberflug_sekunden"]), float(v["gameplay_sekunden"])
     out_dir = base / "fertig"
     results = []
 
@@ -172,6 +174,22 @@ def process(src: Path, base: Path, cfg: dict, log) -> list[Path]:
             bots = int(cfg["bots"]["anzahl"]) if has_nav else 0
             log("   Wegpunkte gefunden – Bots spielen mit" if has_nav
                 else "   Keine Wegpunkte – statt Bot-Gameplay gibt es Detailaufnahmen")
+
+            music_files = [p for p in (base / "musik").glob("*") if p.suffix.lower() in (".mp3", ".ogg", ".wav", ".m4a", ".flac")]
+            music = random.choice(music_files) if music_files else None
+            fly, play = fly0, play0
+            if music:
+                log(f"   Musik: {music.name}")
+                if cfg["musik"].get("laenge_nach_musik", True):
+                    try:
+                        m_len = Editor.duration(ffdir / ("ffprobe.exe" if IS_WIN else "ffprobe"), music)
+                    except Exception:  # noqa: BLE001 – Länge unbekannt: feste Längen
+                        m_len = 0.0
+                    if m_len > 0:
+                        body = min(900.0, max(60.0, m_len - float(v["abspann_sekunden"])))
+                        fly = round(body * fly0 / (fly0 + play0), 1)
+                        play = round(body - fly, 1)
+                        log(f"   Länge nach Musik: {m_len / 60:.1f} Min. → Überflug {fly:.0f} s + Gameplay {play:.0f} s")
 
             planner = Planner(bsp, fps, seed=hash(info.mapname) & 0xFFFF)
             shots = planner.plan(fly)
@@ -208,14 +226,14 @@ def process(src: Path, base: Path, cfg: dict, log) -> list[Path]:
             if after:
                 segs.append(Segment(f0, f0 + after, None, "gameplay"))
 
-            music_files = [p for p in (base / "musik").glob("*") if p.suffix.lower() in (".mp3", ".ogg", ".wav", ".m4a", ".flac")]
             ed = Editor(ffdir / ("ffmpeg.exe" if IS_WIN else "ffmpeg"), ffdir / ("ffprobe.exe" if IS_WIN else "ffprobe"), w, h, fps, log)
             final = out_dir / f"{info.mapname}.mp4"
             log("   Schnitt, Titel, Abspann …")
             t = time.time()
             ed.build(raw, segs, info.title, info.author, info.mapname, final,
-                     music=random.choice(music_files) if music_files else None,
+                     music=music,
                      music_volume=float(cfg["musik"]["lautstaerke"]),
+                     game_sound=bool(cfg["musik"].get("spielsound", False)) or not music,
                      outro_seconds=float(v["abspann_sekunden"]), vcodec=encoder.final(enc, int(v["qualitaet"])),
                      gameplay_label="Bot Gameplay", link=link_short, intro=intro_file)
             best = max(shots, key=lambda s: len(s.frames) if s.kind == "orbit" else 0)
