@@ -1,0 +1,104 @@
+WOLFFILES MAP-VIDEO
+===================
+
+Aus einer ET-Map (.pk3) wird automatisch ein rund 4 Minuten langes Video:
+
+  1. Titel mit Mapnamen und Autor
+  2. ca. 1,5 Minuten Kamerafahrten über die Map (Missionsziele, Spawns,
+     Kamerapunkte des Mappers) – mit Einblendung der Ziele
+  3. ca. 2,5 Minuten Gameplay mit Bots (6 gegen 6). Gibt es für die Map
+     keine Bot-Wegpunkte, kommen stattdessen Detailaufnahmen.
+  4. Abspann mit „Download: wolffiles.eu“
+
+Danach wird das Video auf Wunsch direkt auf YouTube hochgeladen.
+
+
+START
+-----
+WolffilesMapVideo.exe in einen eigenen Ordner legen und starten.
+
+Beim ersten Start lädt das Programm einmalig herunter (ca. 400 MB):
+  - ET: Legacy (saubere Installation, nur für die Videos)
+  - die Original-Daten von Enemy Territory (pak0–pak2)
+  - ffmpeg (Video-Schnitt)
+Alles landet im Unterordner „daten“. Dein eigenes ET bleibt unberührt.
+
+Dann einfach .pk3- oder .zip-Dateien in den Ordner „input“ ziehen.
+Das Programm arbeitet sie nacheinander ab:
+  - fertige Videos:      Ordner „fertig“ (MP4, Vorschaubild, Titel/Beschreibung)
+  - erledigte Maps:      input\erledigt
+  - Maps mit Fehler:     input\fehler   (Details in daten\mapvideo.log)
+
+Während Aufnahme und Rendern öffnet sich ein Spielfenster – bitte nicht
+schließen und den PC nicht für Spiele nutzen. Pro Map dauert es etwa
+8–15 Minuten (4 Min. Aufnahme mit Bots, dann Rendern und Schnitt).
+
+
+BOT-WEGPUNKTE
+-------------
+ET: Legacy bringt Wegpunkte für rund 1.300 Maps mit. Für andere Maps
+kannst du sie selbst dazulegen: <mapname>.way und <mapname>_goals.gm
+mit in den Ordner „input“ legen (oder mit in die .zip packen).
+Ohne Wegpunkte gibt es statt Bot-Gameplay Detailaufnahmen der Map.
+
+
+MUSIK (optional)
+----------------
+MP3/OGG/WAV-Dateien in den Ordner „musik“ legen. Pro Video wird eine
+zufällig gewählt und leise unter den Spielsound gelegt.
+Achtung YouTube: nur Musik verwenden, die du nutzen darfst
+(z. B. aus der YouTube-Audio-Mediathek).
+
+
+EINSTELLUNGEN
+-------------
+In „einstellungen.toml“ (entsteht beim ersten Start, mit Editor öffnen):
+Auflösung, Bildrate, Längen der Teile, Anzahl Bots, Qualität,
+YouTube-Titel/Beschreibung/Tags/Sichtbarkeit.
+
+
+YOUTUBE EINRICHTEN (einmalig, ca. 10 Minuten)
+---------------------------------------------
+  1. https://console.cloud.google.com öffnen, mit dem Google-Konto des
+     YouTube-Kanals anmelden, neues Projekt anlegen (z. B. „Wolffiles Video“).
+  2. „APIs & Dienste“ → „Bibliothek“ → „YouTube Data API v3“ → Aktivieren.
+  3. „OAuth-Zustimmungsbildschirm“: Typ „Extern“, App-Name und E-Mail
+     eintragen. Unter „Testnutzer“ das eigene Google-Konto hinzufügen.
+  4. „Anmeldedaten“ → „Anmeldedaten erstellen“ → „OAuth-Client-ID“ →
+     Anwendungstyp „Desktop-App“ → JSON herunterladen.
+  5. Die Datei in „client_secret.json“ umbenennen und neben die
+     WolffilesMapVideo.exe legen.
+  6. Beim ersten Upload öffnet sich der Browser: anmelden, Kanal wählen,
+     Warnung „Google hat diese App nicht überprüft“ → „Weiter“.
+     Danach liegt eine token.json daneben – ab dann geht alles automatisch.
+
+Vor jedem Upload hält das Programm an (abschaltbar: vor_upload_pruefen = false):
+  - fertig\<mapname>.txt   Titel, Tags (mit Komma getrennt) und Beschreibung –
+                            mit dem Editor ändern und speichern
+  - fertig\<mapname>.jpg   Vorschaubild – kann durch ein eigenes Bild
+                            (JPG, 1280x720) mit gleichem Namen ersetzt werden
+  - fertig\<mapname>.mp4   das Video zum Ansehen
+Dann im Programmfenster Enter drücken (oder n + Enter = nicht hochladen).
+Die Vorlagen für Titel, Beschreibung und Tags stehen in einstellungen.toml
+({titel}, {autor}, {mapname} werden automatisch ersetzt).
+
+Wichtig zu YouTube:
+  - Eigene Vorschaubilder erlaubt YouTube nur bei bestätigten Kanälen
+    (einmalig Telefonnummer bestätigen: youtube.com/verify).
+  - Solange das Google-Projekt nicht von Google geprüft ist, setzt YouTube
+    hochgeladene Videos immer auf „Privat“. Freischalten dann in YouTube
+    Studio mit einem Klick – oder bei Google die Prüfung beantragen
+    (Formular „YouTube API Services – Audit and Quota Extension“).
+  - Im Testmodus läuft die Anmeldung nach 7 Tagen ab. Dann token.json
+    löschen und neu anmelden, oder im Zustimmungsbildschirm auf
+    „In Produktion“ stellen.
+  - Pro Tag sind ohne Erweiterung höchstens 6 Uploads möglich.
+  - Upload ausschalten: in einstellungen.toml  hochladen = false
+
+
+PROBLEME
+--------
+  - Ausführliches Protokoll: daten\mapvideo.log, daten\home\record.log,
+    daten\home\render.log
+  - Video ruckelt oder ist schwarz: Grafiktreiber aktualisieren.
+  - Neu einrichten: Ordner „daten“ löschen, Programm neu starten.

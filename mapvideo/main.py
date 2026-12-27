@@ -1,0 +1,325 @@
+"""Wolffiles Map-Video: pk3 in den Ordner "input" legen → fertiges YouTube-Video.
+
+Ablauf je Map: saubere ET:Legacy-Installation → Map mit Bots spielen und Demo aufnehmen
+→ Kamerafahrten über die Map planen → Demo als Video rendern → Schnitt mit Titel,
+Einblendungen und Abspann → Upload auf YouTube.
+"""
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import platform
+import random
+import shutil
+import sys
+import time
+import tomllib
+import traceback
+import zipfile
+from pathlib import Path
+
+from . import __version__
+from .bsp import Bsp
+from .camera import Planner
+from .game import Game
+from .pk3 import MapInfo, read_map
+from .setup import clean_game, ensure_ffmpeg, ensure_game
+from .video import Editor, Segment
+from . import wolffiles
+
+IS_WIN = platform.system() == "Windows"
+
+DEFAULT_CONFIG = """# Wolffiles Map-Video – Einstellungen
+# Änderungen gelten ab der nächsten Map.
+
+[video]
+breite = 1920
+hoehe = 1080
+fps = 60
+ueberflug_sekunden = 90      # Kamerafahrten über die Map
+gameplay_sekunden = 150      # Bots spielen (ohne Wegpunkte: Detailaufnahmen)
+qualitaet = 18               # 14 = sehr gut/groß, 23 = kleiner
+abspann_sekunden = 6
+
+[bots]
+anzahl = 12                  # 6 gegen 6
+
+[musik]
+# MP3/OGG/WAV in den Ordner "musik" legen – pro Video wird eine zufällig gewählt
+lautstaerke = 0.22
+
+[youtube]
+hochladen = true
+sichtbarkeit = "private"     # private, unlisted oder public
+vor_upload_pruefen = true    # vor jedem Upload anhalten: Titel/Tags/Beschreibung/Vorschaubild ändern
+playlist = ""                # optional: Playlist-ID
+tags = ["Wolfenstein", "Enemy Territory", "ET", "ET Legacy", "Map", "wolffiles"]
+titel = "{titel} – Wolfenstein: Enemy Territory Map"
+beschreibung = '''{titel}{autor_zeile}
+Map: {mapname}.pk3
+
+▶ Download: {wolffiles_link}
+
+Automatischer Überflug und Gameplay mit Bots, aufgenommen mit ET: Legacy.
+Tausende weitere Maps, Mods und Tools: https://wolffiles.eu
+
+#Wolfenstein #EnemyTerritory #ETLegacy'''
+"""
+
+
+def base_dir() -> Path:
+    if getattr(sys, "frozen", False):
+        return Path(sys.executable).resolve().parent
+    return Path.cwd()
+
+
+class Log:
+    def __init__(self, file: Path):
+        self.file = file
+
+    def __call__(self, msg: str) -> None:
+        line = f"[{dt.datetime.now():%H:%M:%S}] {msg}"
+        print(line, flush=True)
+        with open(self.file, "a", encoding="utf-8") as f:
+            f.write(line + "\n")
+
+
+def load_config(base: Path) -> dict:
+    cfg_file = base / "einstellungen.toml"
+    if not cfg_file.exists():
+        cfg_file.write_text(DEFAULT_CONFIG, encoding="utf-8")
+    defaults = tomllib.loads(DEFAULT_CONFIG)
+    user = tomllib.loads(cfg_file.read_text(encoding="utf-8"))
+    for sec, vals in defaults.items():
+        vals.update(user.get(sec, {}))
+    return defaults
+
+
+def find_nav(game: Path, mapname: str) -> bool:
+    nav = game / "legacy" / "omni-bot" / "et" / "nav"
+    return any(p.stem.lower() == mapname.lower() for p in nav.glob("*.way")) if nav.exists() else False
+
+
+def install_inputs(src: Path, game: Path, log) -> list[Path]:
+    """pk3 (auch aus zip) nach etmain; mitgelieferte Wegpunkte (.way/_goals.gm) zu Omni-Bot."""
+    nav = game / "legacy" / "omni-bot" / "et" / "nav"
+    nav.mkdir(parents=True, exist_ok=True)
+    pk3s = []
+    if src.suffix.lower() == ".zip":
+        with zipfile.ZipFile(src) as z:
+            for n in z.namelist():
+                low = n.lower()
+                name = Path(n).name
+                if low.endswith(".pk3"):
+                    (game / "etmain" / name).write_bytes(z.read(n))
+                    pk3s.append(game / "etmain" / name)
+                elif low.endswith(".way") or low.endswith("_goals.gm"):
+                    (nav / name).write_bytes(z.read(n))
+                    log(f"   Wegpunkte übernommen: {name}")
+    else:
+        dst = game / "etmain" / src.name
+        shutil.copy2(src, dst)
+        pk3s.append(dst)
+    for extra in list(src.parent.glob("*.way")) + list(src.parent.glob("*_goals.gm")):
+        shutil.copy2(extra, nav / extra.name)
+        log(f"   Wegpunkte übernommen: {extra.name}")
+    return pk3s
+
+
+def process(src: Path, base: Path, cfg: dict, log) -> list[Path]:
+    game_dir, home = base / "daten" / "etlegacy", base / "daten" / "home"
+    ffdir = ensure_ffmpeg(base / "daten" / "ffmpeg", base / "daten" / "downloads", log)
+    ensure_game(game_dir, base / "daten" / "downloads", log)
+    clean_game(game_dir, home)
+    v = cfg["video"]
+    w, h, fps = int(v["breite"]), int(v["hoehe"]), int(v["fps"])
+    fly, play = float(v["ueberflug_sekunden"]), float(v["gameplay_sekunden"])
+    out_dir = base / "fertig"
+    results = []
+
+    for pk3 in install_inputs(src, game_dir, log):
+        for info in read_map(pk3):
+            log(f"Map {info.mapname} – „{info.title}“" + (f" von {info.author}" if info.author else ""))
+            wf = wolffiles.by_map(info.mapname)
+            log(f"   Wolffiles: {wf.url}" if wf else "   Auf Wolffiles nicht gefunden – Link auf die Startseite")
+            link = wf.url if wf else "https://wolffiles.eu"
+            link_short = wf.short_url if wf else "wolffiles.eu"
+            bsp = Bsp.parse(info.bsp)
+            has_nav = find_nav(game_dir, info.mapname)
+            bots = int(cfg["bots"]["anzahl"]) if has_nav else 0
+            log("   Wegpunkte gefunden – Bots spielen mit" if has_nav
+                else "   Keine Wegpunkte – statt Bot-Gameplay gibt es Detailaufnahmen")
+
+            planner = Planner(bsp, fps, seed=hash(info.mapname) & 0xFFFF)
+            shots = planner.plan(fly)
+            if not shots:
+                raise RuntimeError("Keine freie Kameraposition gefunden – Map ungewöhnlich aufgebaut?")
+            detail = [] if has_nav else Planner(bsp, fps, seed=7).plan(play, shot_len=7, close=True)
+            log(f"   {len(shots)} Kamerafahrten" + (f" + {len(detail)} Detailaufnahmen" if detail else ""))
+
+            cam = [f for s in shots + detail for f in s.frames]
+            after = int(play * fps) if has_nav else 0
+            demo_seconds = len(cam) / fps + after / fps + 5
+
+            g = Game(game_dir, home, w, h, fps, xvfb=not IS_WIN and not _has_display(), ffmpeg_dir=ffdir, log=log)
+            log(f"   Aufnahme läuft ({demo_seconds / (1 if bots else 4) / 60:.1f} Min.) …")
+            g.record(info.mapname, demo_seconds, bots, timescale=1.0 if bots else 4.0)
+            log("   Rendern …")
+            t = time.time()
+            raw = g.render("mapvideo", cam, after, f"raw_{info.mapname}", sound=IS_WIN or _has_display(),
+                           crf=max(10, int(v["qualitaet"]) - 4), preset="medium")
+            log(f"   Gerendert in {time.time() - t:.0f} s")
+
+            segs, f0 = [], 0
+            for s in shots + detail:
+                segs.append(Segment(f0, f0 + len(s.frames), s.label, "shot"))
+                f0 += len(s.frames)
+            if after:
+                segs.append(Segment(f0, f0 + after, None, "gameplay"))
+
+            music_files = [p for p in (base / "musik").glob("*") if p.suffix.lower() in (".mp3", ".ogg", ".wav", ".m4a", ".flac")]
+            ed = Editor(ffdir / ("ffmpeg.exe" if IS_WIN else "ffmpeg"), ffdir / ("ffprobe.exe" if IS_WIN else "ffprobe"), w, h, fps, log)
+            final = out_dir / f"{info.mapname}.mp4"
+            log("   Schnitt, Titel, Abspann …")
+            ed.build(raw, segs, info.title, info.author, info.mapname, final,
+                     music=random.choice(music_files) if music_files else None,
+                     music_volume=float(cfg["musik"]["lautstaerke"]),
+                     outro_seconds=float(v["abspann_sekunden"]), crf=int(v["qualitaet"]),
+                     gameplay_label="Gameplay mit Bots", link=link_short)
+            best = max(shots, key=lambda s: len(s.frames) if s.kind == "orbit" else 0)
+            thumb = ed.thumbnail(raw, sum(len(s.frames) for s in shots[:shots.index(best)]) + len(best.frames) // 2,
+                                 info.title, out_dir / f"{info.mapname}.jpg")
+            raw.unlink(missing_ok=True)
+            log(f"   Fertig: {final}")
+
+            yt = cfg["youtube"]
+            fields = {"titel": info.title, "mapname": info.mapname, "autor": info.author or "", "wolffiles_link": link,
+                      "autor_zeile": f"\nvon {info.author}" if info.author else ""}
+            title = yt["titel"].format(**fields)
+            desc = yt["beschreibung"].format(**fields)
+            tags = list(dict.fromkeys(list(yt["tags"]) + [info.mapname, info.title]))
+            meta = out_dir / f"{info.mapname}.txt"
+            write_meta(meta, title, tags, desc)
+            if yt["hochladen"]:
+                if yt.get("vor_upload_pruefen", True):
+                    log(f"   Bitte prüfen: {meta.name} (Titel, Tags, Beschreibung) und {thumb.name} (Vorschaubild)")
+                    log("   in „fertig“ nach Wunsch ändern und speichern – dann hier Enter drücken (n + Enter = nicht hochladen).")
+                    answer = input("   Hochladen? [Enter = ja / n = nein] ").strip().lower()
+                    if answer.startswith("n"):
+                        log("   Nicht hochgeladen.")
+                        results.append(final)
+                        continue
+                    title, tags, desc = read_meta(meta, title, tags, desc)
+                from .youtube import upload
+                log("   Lade auf YouTube hoch …")
+                url = upload(base, final, title, desc, tags, privacy=yt["sichtbarkeit"], thumbnail=thumb,
+                             playlist=yt["playlist"] or None, log=log)
+                log(f"   YouTube: {url}")
+                with open(meta, "a", encoding="utf-8") as f:
+                    f.write(f"\nYouTube: {url}\n")
+            results.append(final)
+        pk3.unlink(missing_ok=True)  # Installation wieder sauber
+    return results
+
+
+def write_meta(path: Path, title: str, tags: list[str], desc: str) -> None:
+    path.write_text(f"Titel: {title}\nTags: {', '.join(tags)}\nBeschreibung:\n{desc}\n", encoding="utf-8")
+
+
+def read_meta(path: Path, title: str, tags: list[str], desc: str) -> tuple[str, list[str], str]:
+    """Vom Nutzer bearbeitete Angaben zurücklesen (Format wie write_meta)."""
+    text = path.read_text(encoding="utf-8-sig")
+    head, _, body = text.partition("Beschreibung:")
+    for line in head.splitlines():
+        key, _, val = line.partition(":")
+        if key.strip().lower() == "titel" and val.strip():
+            title = val.strip()
+        elif key.strip().lower() == "tags":
+            tags = [t.strip() for t in val.split(",") if t.strip()]
+    if body.strip():
+        desc = body.strip("\n").split("\nYouTube: ")[0].strip()
+    return title, tags, desc
+
+
+def _has_display() -> bool:
+    import os
+    if os.environ.get("MAPVIDEO_XVFB") == "1":
+        return False  # unsichtbar rendern (Linux, Xvfb)
+    return IS_WIN or bool(os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"))
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description="Wolffiles Map-Video")
+    ap.add_argument("--einmal", action="store_true", help="Ordner input einmal abarbeiten und beenden")
+    ap.add_argument("--ohne-upload", action="store_true", help="Nicht auf YouTube hochladen")
+    ap.add_argument("--wolffiles", action="append", default=[], metavar="MAP",
+                    help="Map von Wolffiles laden und verarbeiten (Mapname, Link oder Slug), mehrfach möglich")
+    ap.add_argument("--neueste", type=int, default=0, metavar="N", help="Die N neuesten ET-Maps von Wolffiles verarbeiten")
+    ap.add_argument("dateien", nargs="*", help="pk3/zip direkt angeben (statt Ordner input)")
+    args = ap.parse_args()
+
+    base = base_dir()
+    for d in ("input", "fertig", "musik", "daten"):
+        (base / d).mkdir(exist_ok=True)
+    log = Log(base / "daten" / "mapvideo.log")
+    log(f"Wolffiles Map-Video {__version__} – Ordner: {base}")
+    cfg = load_config(base)
+    if args.ohne_upload:
+        cfg["youtube"]["hochladen"] = False
+
+    def run(files: list[Path]) -> None:
+        for f in files:
+            log(f"Neue Datei: {f.name}")
+            try:
+                process(f, base, cfg, log)
+                if f.parent == base / "input":
+                    (base / "input" / "erledigt").mkdir(exist_ok=True)
+                    shutil.move(str(f), str(base / "input" / "erledigt" / f.name))
+            except Exception as e:  # noqa: BLE001
+                log(f"FEHLER bei {f.name}: {e}")
+                with open(base / "daten" / "mapvideo.log", "a", encoding="utf-8") as fh:
+                    fh.write(traceback.format_exc())
+                if f.parent == base / "input":
+                    (base / "input" / "fehler").mkdir(exist_ok=True)
+                    shutil.move(str(f), str(base / "input" / "fehler" / f.name))
+
+    if args.wolffiles or args.neueste:
+        todo = [wolffiles.find(t) or t for t in args.wolffiles]
+        if args.neueste:
+            todo += wolffiles.latest_maps(args.neueste)
+        files = []
+        for f in todo:
+            if isinstance(f, str):
+                log(f"Auf Wolffiles nicht gefunden: {f}")
+                continue
+            files.append(wolffiles.download(f, base / "input", log))
+        run(files)
+        return 0
+    if args.dateien:
+        run([Path(p) for p in args.dateien])
+        return 0
+    log("Lege .pk3- oder .zip-Dateien in den Ordner „input“. Beenden mit Strg+C.")
+    seen: dict[Path, float] = {}
+    try:
+        while True:
+            files = sorted(p for p in (base / "input").iterdir()
+                           if p.is_file() and p.suffix.lower() in (".pk3", ".zip"))
+            ready = []
+            for p in files:
+                size = p.stat().st_size
+                if seen.get(p) == size:  # Datei ist fertig kopiert
+                    ready.append(p)
+                seen[p] = size
+            run(ready)
+            for p in ready:
+                seen.pop(p, None)
+            if args.einmal and not files:
+                break
+            time.sleep(3)
+    except KeyboardInterrupt:
+        log("Beendet.")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

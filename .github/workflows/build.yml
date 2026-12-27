@@ -1,0 +1,50 @@
+name: Windows-Build
+
+on:
+  push:
+    branches: [main]
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Abhängigkeiten
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pyinstaller
+      - name: Selbsttest
+        run: python -m unittest discover -s tests -v
+      - name: exe bauen
+        run: >
+          pyinstaller --onefile --console --name WolffilesMapVideo
+          --add-data "mapvideo/assets;mapvideo/assets"
+          --collect-data googleapiclient
+          --hidden-import google_auth_oauthlib.flow
+          entry.py
+      - name: Paket zusammenstellen
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force paket | Out-Null
+          Copy-Item dist/WolffilesMapVideo.exe paket/
+          Copy-Item ANLEITUNG.txt paket/
+          New-Item -ItemType Directory -Force paket/input, paket/musik | Out-Null
+          Compress-Archive -Path paket/* -DestinationPath WolffilesMapVideo-windows.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: WolffilesMapVideo-windows
+          path: WolffilesMapVideo-windows.zip
+      - name: An Release anhängen
+        if: github.event_name == 'release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload ${{ github.event.release.tag_name }} WolffilesMapVideo-windows.zip --clobber

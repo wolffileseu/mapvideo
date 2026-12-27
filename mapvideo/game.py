@@ -1,0 +1,214 @@
+"""ET:Legacy fernsteuern: Demo mit Bots aufnehmen und Demo als Video rendern."""
+from __future__ import annotations
+
+import os
+import platform
+import socket
+import subprocess
+import time
+from pathlib import Path
+
+IS_WIN = platform.system() == "Windows"
+
+
+class GameError(RuntimeError):
+    pass
+
+
+class Game:
+    def __init__(self, game_dir: Path, home_dir: Path, width: int = 1920, height: int = 1080, fps: int = 60,
+                 port: int = 27961, xvfb: bool = False, ffmpeg_dir: Path | None = None, log=print):
+        self.dir = game_dir
+        self.home = home_dir
+        self.width, self.height, self.fps = width, height, fps
+        self.port = port
+        self.pw = "mv" + str(os.getpid())
+        self.xvfb = xvfb
+        self.ffmpeg_dir = ffmpeg_dir
+        self.log = log
+        self.mod = self.home / "legacy"
+        self.mod.mkdir(parents=True, exist_ok=True)
+
+    # ------------------------------------------------------------ Prozess
+    @property
+    def exe(self) -> Path:
+        if IS_WIN:
+            return self.dir / "etl.exe"
+        return self.dir / ("etl." + platform.machine())
+
+    def _cmd(self, extra: list[str], sound: bool) -> list[str]:
+        base = [
+            "+set", "fs_homepath", str(self.home),
+            "+set", "r_mode", "-1", "+set", "r_customwidth", str(self.width), "+set", "r_customheight", str(self.height),
+            "+set", "r_fullscreen", "0", "+set", "r_noborder", "1",
+            "+set", "com_introplayed", "1", "+set", "s_initsound", "1" if sound else "0",
+            "+set", "r_picmip", "0", "+set", "r_texturebits", "32", "+set", "r_ext_texture_filter_anisotropic", "1",
+            "+set", "r_ext_max_anisotropy", "16", "+set", "r_ext_multisample", "4" if not self.xvfb else "0",
+            "+set", "cl_allowDownload", "0", "+set", "cl_autoupdate", "0", "+set", "net_port", str(self.port),
+            "+set", "ui_autoredirect", "0", "+set", "cl_profile", "mapvideo",
+        ]
+        cmd = [str(self.exe)] + base + extra
+        if self.xvfb:
+            cmd = ["xvfb-run", "-a", "-s", f"-screen 0 {self.width}x{self.height}x24"] + cmd
+        return cmd
+
+    def _start(self, extra: list[str], sound: bool, logname: str) -> subprocess.Popen:
+        # Nach einem Absturz fragt ET:Legacy beim Start nach dem abgesicherten Modus – das blockiert
+        for pid in (self.home / "legacy" / "profiles").glob("*/profile.pid"):
+            pid.unlink(missing_ok=True)
+        env = os.environ.copy()
+        if self.ffmpeg_dir:
+            env["PATH"] = str(self.ffmpeg_dir) + os.pathsep + env.get("PATH", "")
+        if not sound:
+            env["SDL_AUDIODRIVER"] = "dummy"
+        logf = open(self.home / logname, "w", encoding="utf-8", errors="replace")
+        flags = subprocess.CREATE_NO_WINDOW if IS_WIN and hasattr(subprocess, "CREATE_NO_WINDOW") else 0
+        return subprocess.Popen(self._cmd(extra, sound), cwd=self.dir, stdout=logf, stderr=subprocess.STDOUT,
+                                env=env, creationflags=flags, start_new_session=not IS_WIN)
+
+    @staticmethod
+    def _kill(proc: subprocess.Popen) -> None:
+        """Prozess samt Kindern beenden (xvfb-run startet Xvfb und das Spiel als Kinder)."""
+        if IS_WIN:
+            subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)], capture_output=True)
+        else:
+            try:
+                os.killpg(proc.pid, 15)
+            except (ProcessLookupError, PermissionError):
+                proc.kill()
+        try:
+            proc.wait(10)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+
+    # -------------------------------------------------------------- Netz
+    def _udp(self, msg: str, wait: float = 1.0) -> str | None:
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.settimeout(wait)
+        try:
+            s.sendto(b"\xff\xff\xff\xff" + msg.encode("latin-1"), ("127.0.0.1", self.port))
+            return s.recv(65535)[4:].decode("latin-1", "replace")
+        except (socket.timeout, ConnectionResetError, OSError):
+            return None
+        finally:
+            s.close()
+
+    def rcon(self, cmd: str) -> str | None:
+        return self._udp(f"rcon {self.pw} {cmd}")
+
+    def _wait_up(self, proc: subprocess.Popen, timeout: float = 240) -> None:
+        t = time.time()
+        while time.time() - t < timeout:
+            if proc.poll() is not None:
+                raise GameError("ET:Legacy wurde beim Laden der Map beendet (Log: record.log)")
+            r = self._udp("getstatus", 0.5)
+            if r and "mapname" in r:
+                return
+            time.sleep(1)
+        raise GameError("Map lädt nicht (Zeitüberschreitung)")
+
+    # ----------------------------------------------------------- Aufnahme
+    def record(self, mapname: str, seconds: float, bots: int, timescale: float = 1.0,
+               follow_every: float = 15.0, demo: str = "mapvideo") -> Path:
+        """Startet die Map lokal, holt Bots dazu und nimmt eine Demo auf (Zuschauer folgt Bots)."""
+        extra = [
+            "+set", "sv_pure", "0", "+set", "rconpassword", self.pw, "+set", "sv_maxclients", "24",
+            "+set", "omnibot_enable", "1" if bots else "0", "+set", "g_doWarmup", "0", "+set", "g_warmup", "0",
+            "+set", "timelimit", "60", "+set", "g_gametype", "2", "+set", "com_maxfps", "125",
+            "+set", "sv_hostname", "mapvideo", "+set", "g_teamForceBalance", "0", "+set", "cg_draw2D", "1",
+            "+devmap", mapname,
+        ]
+        proc = self._start(extra, sound=False, logname="record.log")
+        try:
+            self._wait_up(proc)
+            time.sleep(3)
+            if bots:
+                self.rcon(f"bot maxbots {bots}")
+                self.rcon("bot balanceteams 1")
+                time.sleep(8)  # Bots treten bei
+            if timescale != 1:
+                self.rcon(f"timescale {timescale}")
+            demo_file = self.mod / "demos" / f"{demo}.dm_84"
+            if demo_file.exists():
+                demo_file.unlink()
+            self.rcon(f"record {demo}")
+            if bots:
+                self.rcon("follownext")
+            start = time.time()
+            last_follow = start
+            real = seconds / timescale
+            while time.time() - start < real:
+                if proc.poll() is not None:
+                    raise GameError("ET:Legacy wurde während der Aufnahme beendet")
+                if bots and time.time() - last_follow >= follow_every / timescale:
+                    self.rcon("follownext")
+                    last_follow = time.time()
+                time.sleep(0.5)
+            self.rcon("stoprecord")
+            time.sleep(1)
+        finally:
+            if proc.poll() is None:
+                self.rcon("quit")
+                try:
+                    proc.wait(15)
+                except subprocess.TimeoutExpired:
+                    self._kill(proc)
+        if not demo_file.exists() or demo_file.stat().st_size < 10000:
+            raise GameError("Keine Demo aufgenommen (Log: record.log)")
+        return demo_file
+
+    # ------------------------------------------------------------ Render
+    def render(self, demo: str, cam_frames: list[tuple[float, ...]], after_frames: int, out_name: str,
+               sound: bool, crf: int = 18, preset: str = "slow", timeout: float = 7200) -> Path:
+        """Demo abspielen: erst Kamerafahrten (freecam), danach after_frames Bilder normale Ansicht."""
+        scripts = self._write_camera_scripts(cam_frames, after_frames)
+        pipe = (f"-preset {preset} -crf {crf} -vcodec libx264 -pix_fmt yuv420p -r {self.fps} "
+                f"-codec:a aac -b:a 192k -movflags faststart")
+        (self.mod / "mv_render.cfg").write_text("\n".join([
+            "set cg_draw2D 0", "set cg_drawSpectatorNames 0", "set cg_drawGun 1", "set cg_fov 90", "set cg_drawCrosshair 0",
+            "set con_notifytime 0", "set cg_teamChatTime 0", "set cg_drawFPS 0",
+            f"set cl_aviFrameRate {self.fps}", f'set cl_aviPipeFormat "{pipe}"',
+            f"video-pipe {out_name}",
+            "freecam" if cam_frames else "",
+            f"exec {scripts[0]}",
+        ]) + "\n", encoding="latin-1")
+        video = self.mod / "videos" / f"{out_name}.mp4"
+        if video.exists():
+            video.unlink()
+        extra = ["+set", "com_maxfps", "0", "+set", "cg_draw2D", "0", "+demo", demo, "+wait", "30", "+exec", "mv_render.cfg"]
+        proc = self._start(extra, sound=sound, logname="render.log")
+        try:
+            proc.wait(timeout)
+        except subprocess.TimeoutExpired:
+            self._kill(proc)
+            raise GameError("Rendern dauerte zu lange")
+        if not video.exists() or video.stat().st_size < 100000:
+            raise GameError("Kein Video entstanden (Log: render.log, videos/*-log.txt)")
+        return video
+
+    def _write_camera_scripts(self, frames: list[tuple[float, ...]], after_frames: int) -> list[str]:
+        """freecamsetpos je Bild, in Stücken (Befehlspuffer des Spiels ist 128 KB groß).
+
+        Die Engine arbeitet den Befehlspuffer zweimal pro Bild ab (vor Server- und vor
+        Client-Frame) und "wait" zählt je Durchlauf eins herunter: "wait 2" = genau ein Bild.
+        """
+        chunk = 900
+        names = []
+        parts = [frames[i:i + chunk] for i in range(0, len(frames), chunk)] or [[]]
+        for i in range(len(parts)):
+            names.append(f"mv_cam{i:03d}.cfg")
+        for i, part in enumerate(parts):
+            lines = [f"freecamsetpos {x:.1f} {y:.1f} {z:.1f} {p:.2f} {yw:.2f} 0;wait 2" for x, y, z, p, yw in part]
+            if i + 1 < len(parts):
+                lines.append(f"exec {names[i + 1]}")
+            else:
+                if frames:
+                    lines.append("freecam")  # zurück zur aufgenommenen Ansicht (Bots folgen)
+                lines.append("set cg_draw2D 0")
+                left = after_frames
+                while left > 0:
+                    lines.append(f"wait {min(left, 1000) * 2}")
+                    left -= 1000
+                lines += ["stopvideo", "wait 10", "quit"]
+            (self.mod / names[i]).write_text("\n".join(lines) + "\n", encoding="latin-1")
+        return names

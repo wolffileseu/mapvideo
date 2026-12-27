@@ -1,0 +1,12 @@
+__pycache__/
+*.pyc
+build/
+dist/
+*.spec
+input/
+fertig/
+musik/
+daten/
+einstellungen.toml
+client_secret.json
+token.json

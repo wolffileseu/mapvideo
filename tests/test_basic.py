@@ -1,0 +1,53 @@
+import io
+import tempfile
+import unittest
+import zipfile
+from pathlib import Path
+
+from mapvideo.bsp import parse_entities, vec
+from mapvideo.camera import look_angles
+from mapvideo.game import Game
+from mapvideo.pk3 import read_map
+from mapvideo.video import _p
+
+
+class Basic(unittest.TestCase):
+    def test_entities(self):
+        ents = parse_entities('{\n"classname" "worldspawn"\n}\n{\n"classname" "info_limbo_camera"\n"origin" "1 2 3"\n}')
+        self.assertEqual(ents[1]["classname"], "info_limbo_camera")
+        self.assertEqual(vec(ents[1]["origin"]), (1.0, 2.0, 3.0))
+
+    def test_look_angles(self):
+        pitch, yaw = look_angles((0, 0, 100), (100, 0, 0))
+        self.assertAlmostEqual(pitch, 45.0)
+        self.assertAlmostEqual(yaw, 0.0)
+
+    def test_pk3_arena(self):
+        with tempfile.TemporaryDirectory() as d:
+            pk3 = Path(d) / "x.pk3"
+            with zipfile.ZipFile(pk3, "w") as z:
+                z.writestr("maps/mymap.bsp", b"IBSP")
+                z.writestr("scripts/mymap.arena", '{\nmap "mymap"\nlongname "^1My ^7Map"\nauthor "Someone"\n}')
+                z.writestr("levelshots/mymap.jpg", b"jpg")
+            m = read_map(pk3)[0]
+            self.assertEqual((m.mapname, m.title, m.author), ("mymap", "My Map", "Someone"))
+            self.assertEqual(m.levelshot_ext, "jpg")
+
+    def test_camera_script_one_frame_per_line(self):
+        with tempfile.TemporaryDirectory() as d:
+            g = Game(Path(d), Path(d) / "home")
+            names = g._write_camera_scripts([(1, 2, 3, 4, 5)] * 1000, after_frames=1500)
+            self.assertEqual(len(names), 2)
+            first = (Path(d) / "home" / "legacy" / names[0]).read_text().splitlines()
+            self.assertTrue(first[0].endswith(";wait 2"))
+            last = (Path(d) / "home" / "legacy" / names[1]).read_text()
+            self.assertIn("wait 2000", last)
+            self.assertIn("wait 1000", last)
+            self.assertTrue(last.strip().endswith("quit"))
+
+    def test_ffmpeg_path(self):
+        self.assertEqual(_p(Path("C:/a b/x.ttf")), "'C\\:/a b/x.ttf'")
+
+
+if __name__ == "__main__":
+    unittest.main()
