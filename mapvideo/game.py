@@ -137,6 +137,27 @@ class Game:
             time.sleep(1)
         raise GameError("Map lädt nicht (Zeitüberschreitung)")
 
+    @staticmethod
+    def _wait_ffmpeg_done(video: Path, timeout: float = 600) -> None:
+        """ffmpeg läuft als Kindprozess von ET:Legacy und schreibt nach dessen Ende noch weiter –
+        warten, bis sein Log das Ende meldet (oder die Datei sich nicht mehr ändert)."""
+        log = Path(str(video) + "-log.txt")
+        t0, last, still = time.time(), -1, 0
+        while time.time() - t0 < timeout:
+            try:
+                tail = log.read_text(encoding="utf-8", errors="replace")[-3000:]
+            except OSError:
+                tail = ""
+            if "muxing overhead" in tail or "Conversion failed" in tail:
+                time.sleep(0.5)
+                return
+            size = video.stat().st_size if video.exists() else -1
+            still = still + 1 if size == last else 0
+            last = size
+            if (still >= 10 and not log.exists()) or still >= 30:   # Datei ändert sich nicht mehr
+                return
+            time.sleep(1)
+
     def renderer(self) -> str | None:
         """Grafikchip laut Spiel-Log (GL_RENDERER), z. B. "Intel(R) UHD Graphics 630" oder "llvmpipe"."""
         import re
@@ -214,8 +235,9 @@ class Game:
                timeout: float = 14400) -> Path:
         """Demo abspielen: erst Kamerafahrten (freecam), danach after_frames Bilder normale Ansicht."""
         scripts = self._write_camera_scripts(cam_frames, after_frames)
-        pipe = (f"{vcodec} -r {self.fps} "
-                f"-codec:a aac -b:a 192k -movflags faststart")
+        # kein "-movflags faststart": das Zwischenvideo wird nur geschnitten, und das
+        # nachträgliche Umkopieren (bei 2 GB etliche Sekunden) lief noch, wenn das Spiel schon beendet war
+        pipe = f"{vcodec} -r {self.fps} -codec:a aac -b:a 192k"
         (self.mod / "mv_render.cfg").write_text("\n".join([
             # ET:Legacy bremst sich sonst selbst: minimiert 10 Bilder/s, ohne Fokus com_maxfps/2.
             # Beim Rendern ist jedes Spielbild ein Videobild – also so schnell wie möglich laufen lassen.
@@ -237,6 +259,7 @@ class Game:
         except subprocess.TimeoutExpired:
             self._kill(proc)
             raise GameError("Rendern dauerte zu lange")
+        self._wait_ffmpeg_done(video)
         if not video.exists() or video.stat().st_size < 100000:
             raise GameError("Kein Video entstanden (Log: render.log, videos/*-log.txt)")
         return video
