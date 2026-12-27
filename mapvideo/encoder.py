@@ -37,6 +37,9 @@ def detect(ffmpeg: Path, wanted: str = "auto", log=print) -> str:
             if r.returncode == 0:
                 chosen = enc
                 break
+            err = (r.stderr or b"").decode("utf-8", "replace").strip().splitlines()
+            if err:
+                log(f"   {enc} nicht nutzbar: {err[-1][:200]}")
         except (subprocess.SubprocessError, OSError, KeyError):
             continue
     names = {"h264_nvenc": "NVIDIA NVENC", "h264_qsv": "Intel Quick Sync", "h264_amf": "AMD AMF", "libx264": "Prozessor (x264)"}
