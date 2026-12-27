@@ -30,7 +30,7 @@ _RULES: list[tuple[str, str]] = [
     (r"Bot-Wegpunkte von Wolffiles: ", "Bot waypoints from Wolffiles: "),
     (r"Wegpunkte von Wolffiles nicht ladbar: ", "Could not load waypoints from Wolffiles: "),
     (r"Von Wolffiles geladen: ", "Downloaded from Wolffiles: "),
-    (r"Musik: ", "Music: "),
+    (r"^(\s*)Musik: ", r"\1Music: "),
     (r"Länge nach Musik: ([\d.]+) Min\. → Überflug (\d+) s \+ Gameplay (\d+) s",
      r"Length from music: \1 min → flyover \2 s + gameplay \3 s"),
     (r"(\d+) Kamerafahrten", r"\1 camera paths"),

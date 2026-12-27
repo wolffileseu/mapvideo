@@ -111,3 +111,15 @@ class LanguageTest(unittest.TestCase):
         self.assertEqual(en["allgemein"]["sprache"], "en")
         self.assertEqual({k: sorted(v) for k, v in en.items()}, {k: sorted(v) for k, v in de.items()})
         self.assertNotIn("Kamerafahrten", default_config("en"))
+
+
+class LanguageMusicLineTest(unittest.TestCase):
+    def test_length_line(self):
+        from mapvideo import i18n
+        i18n.set_lang("en")
+        try:
+            self.assertEqual(i18n.tr("   Länge nach Musik: 4.1 Min. → Überflug 91 s + Gameplay 151 s"),
+                             "   Length from music: 4.1 min → flyover 91 s + gameplay 151 s")
+            self.assertEqual(i18n.tr("   Musik: a.mp3"), "   Music: a.mp3")
+        finally:
+            i18n.set_lang("de")
