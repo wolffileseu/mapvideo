@@ -217,6 +217,9 @@ class Game:
         pipe = (f"{vcodec} -r {self.fps} "
                 f"-codec:a aac -b:a 192k -movflags faststart")
         (self.mod / "mv_render.cfg").write_text("\n".join([
+            # ET:Legacy bremst sich sonst selbst: minimiert 10 Bilder/s, ohne Fokus com_maxfps/2.
+            # Beim Rendern ist jedes Spielbild ein Videobild – also so schnell wie möglich laufen lassen.
+            "set com_maxfps 500", "set com_maxfpsUnfocused 500", "set com_maxfpsMinimized 500",
             "set cg_draw2D 0", "set cg_drawSpectatorNames 0", "set cg_drawGun 1", "set cg_fov 90", "set cg_drawCrosshair 0",
             "set con_notifytime 0", "set cg_teamChatTime 0", "set cg_drawFPS 0",
             f"set cl_aviFrameRate {self.fps}", f'set cl_aviPipeFormat "{pipe}"',
