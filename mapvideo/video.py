@@ -62,7 +62,8 @@ class Editor:
 
     def build(self, raw: Path, segments: list[Segment], title: str, author: str | None, mapname: str,
               out: Path, music: Path | None = None, music_volume: float = 0.22, outro_seconds: float = 6.0,
-              gameplay_label: str = "Gameplay", crf: int = 19, preset: str = "slow", link: str = "wolffiles.eu") -> Path:
+              gameplay_label: str = "Gameplay", vcodec: str = "-c:v libx264 -preset medium -crf 19 -pix_fmt yuv420p",
+              link: str = "wolffiles.eu") -> Path:
         info = probe(self.ffprobe, raw)
         has_audio = any(s.get("codec_type") == "audio" for s in info["streams"])
         fps = self.fps
@@ -126,8 +127,7 @@ class Editor:
         script.write_text(";\n".join(lines), encoding="utf-8")
         out.parent.mkdir(parents=True, exist_ok=True)
         cmd = [str(self.ffmpeg), "-v", "error", "-y", *inputs, "-/filter_complex", str(script),
-               "-map", "[vout]", "-map", "[aout]", "-c:v", "libx264", "-preset", preset, "-crf", str(crf),
-               "-pix_fmt", "yuv420p", "-r", str(fps), "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", str(out)]
+               "-map", "[vout]", "-map", "[aout]", *vcodec.split(), "-r", str(fps), "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", str(out)]
         r = subprocess.run(cmd, capture_output=True, text=True)
         if r.returncode != 0:
             raise RuntimeError("ffmpeg-Schnitt fehlgeschlagen: " + r.stderr[-2000:])

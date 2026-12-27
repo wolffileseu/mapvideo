@@ -25,7 +25,7 @@ from .game import Game
 from .pk3 import MapInfo, read_map
 from .setup import clean_game, ensure_ffmpeg, ensure_game
 from .video import Editor, Segment
-from . import wolffiles
+from . import wolffiles, encoder
 
 IS_WIN = platform.system() == "Windows"
 
@@ -39,6 +39,7 @@ fps = 60
 ueberflug_sekunden = 90      # Kamerafahrten über die Map
 gameplay_sekunden = 150      # Bots spielen (ohne Wegpunkte: Detailaufnahmen)
 qualitaet = 18               # 14 = sehr gut/groß, 23 = kleiner
+encoder = "auto"            # auto = Grafikkarte nutzen wenn möglich (NVIDIA/Intel/AMD), "libx264" = nur Prozessor
 abspann_sekunden = 6
 
 [bots]
@@ -170,10 +171,12 @@ def process(src: Path, base: Path, cfg: dict, log) -> list[Path]:
             if gpu:
                 soft = any(x in gpu.lower() for x in ("llvmpipe", "softpipe", "software", "gdi generic"))
                 log(f"   Grafik: {gpu}" + (" – ohne Grafikkarte (Software), Rendern dauert länger" if soft else ""))
+            ffmpeg_bin = ffdir / ("ffmpeg.exe" if IS_WIN else "ffmpeg")
+            enc = encoder.detect(ffmpeg_bin, str(v.get("encoder", "auto")), log)
             log("   Rendern …")
             t = time.time()
             raw = g.render("mapvideo", cam, after, f"raw_{info.mapname}", sound=IS_WIN or _has_display(),
-                           crf=max(10, int(v["qualitaet"]) - 4), preset="medium")
+                           vcodec=encoder.intermediate(enc))
             log(f"   Gerendert in {time.time() - t:.0f} s")
 
             segs, f0 = [], 0
@@ -187,16 +190,17 @@ def process(src: Path, base: Path, cfg: dict, log) -> list[Path]:
             ed = Editor(ffdir / ("ffmpeg.exe" if IS_WIN else "ffmpeg"), ffdir / ("ffprobe.exe" if IS_WIN else "ffprobe"), w, h, fps, log)
             final = out_dir / f"{info.mapname}.mp4"
             log("   Schnitt, Titel, Abspann …")
+            t = time.time()
             ed.build(raw, segs, info.title, info.author, info.mapname, final,
                      music=random.choice(music_files) if music_files else None,
                      music_volume=float(cfg["musik"]["lautstaerke"]),
-                     outro_seconds=float(v["abspann_sekunden"]), crf=int(v["qualitaet"]),
+                     outro_seconds=float(v["abspann_sekunden"]), vcodec=encoder.final(enc, int(v["qualitaet"])),
                      gameplay_label="Gameplay mit Bots", link=link_short)
             best = max(shots, key=lambda s: len(s.frames) if s.kind == "orbit" else 0)
             thumb = ed.thumbnail(raw, sum(len(s.frames) for s in shots[:shots.index(best)]) + len(best.frames) // 2,
                                  info.title, out_dir / f"{info.mapname}.jpg")
             raw.unlink(missing_ok=True)
-            log(f"   Fertig: {final}")
+            log(f"   Fertig: {final} (Schnitt {time.time() - t:.0f} s)")
 
             yt = cfg["youtube"]
             fields = {"titel": info.title, "mapname": info.mapname, "autor": info.author or "", "wolffiles_link": link,

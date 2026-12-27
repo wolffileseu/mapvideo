@@ -104,6 +104,14 @@ Wichtig zu YouTube:
   - Upload ausschalten: in einstellungen.toml  hochladen = false
 
 
+TEMPO
+-----
+Das Programm kodiert das Video mit der Grafikkarte, wenn möglich (NVIDIA NVENC,
+Intel Quick Sync – auch Onboard-Grafik –, AMD AMF). Im Protokoll steht, was
+benutzt wird („Video-Encoder: …“). Treten damit Bildfehler auf, in
+einstellungen.toml  encoder = "libx264"  setzen (nur Prozessor, langsamer).
+
+
 LINUX
 -----
 WolffilesMapVideo-linux.tar.gz entpacken und im Ordner ./WolffilesMapVideo

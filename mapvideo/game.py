@@ -36,17 +36,33 @@ class Game:
             return self.dir / "etl.exe"
         return self.dir / ("etl." + platform.machine())
 
+    # ET liest nur 32 Einträge von der Kommandozeile ein – alles darüber hinaus (z. B. +devmap)
+    # würde still verworfen. Deshalb steht dort nur, was beim Start feststehen muss; der Rest kommt
+    # per Konfigurationsdatei, und jede Aufrufstelle übergibt ihre eigenen Werte ebenfalls als Datei.
+    MAX_CMDLINE = 32
+
+    def _cfg(self, name: str, cvars: dict[str, str], commands: list[str] = ()) -> str:
+        lines = [f'set {k} "{v}"' for k, v in cvars.items()] + list(commands)
+        (self.mod / name).write_text("\n".join(lines) + "\n", encoding="latin-1")
+        return name
+
     def _cmd(self, extra: list[str], sound: bool) -> list[str]:
+        base_cfg = self._cfg("mv_base.cfg", {
+            "r_picmip": "0", "r_texturebits": "32", "r_ext_texture_filter_anisotropic": "1",
+            "r_ext_max_anisotropy": "16", "cl_allowDownload": "0", "cl_autoupdate": "0", "ui_autoredirect": "0",
+        })
         base = [
             "+set", "fs_homepath", str(self.home),
+            "+set", "com_recommendedSet", "1", "+set", "com_introplayed", "1",
+            "+set", "cl_profile", "mapvideo", "+set", "net_port", str(self.port),
             "+set", "r_mode", "-1", "+set", "r_customwidth", str(self.width), "+set", "r_customheight", str(self.height),
-            "+set", "r_fullscreen", "0", "+set", "r_noborder", "1",
-            "+set", "com_introplayed", "1", "+set", "s_initsound", "1" if sound else "0",
-            "+set", "r_picmip", "0", "+set", "r_texturebits", "32", "+set", "r_ext_texture_filter_anisotropic", "1",
-            "+set", "r_ext_max_anisotropy", "16", "+set", "r_ext_multisample", "4" if not self.xvfb else "0",
-            "+set", "cl_allowDownload", "0", "+set", "cl_autoupdate", "0", "+set", "net_port", str(self.port),
-            "+set", "ui_autoredirect", "0", "+set", "cl_profile", "mapvideo",
+            "+set", "r_fullscreen", "0", "+set", "r_noborder", "1", "+set", "r_swapInterval", "0",
+            "+set", "r_ext_multisample", "4" if not self.xvfb else "0", "+set", "s_initsound", "1" if sound else "0",
+            "+exec", base_cfg,
         ]
+        entries = sum(1 for a in base + extra if a.startswith("+"))
+        if entries > self.MAX_CMDLINE:
+            raise GameError(f"Interner Fehler: {entries} Startbefehle (ET erlaubt {self.MAX_CMDLINE})")
         cmd = [str(self.exe)] + base + extra
         if self.xvfb:
             cmd = ["xvfb-run", "-a", "-s", f"-screen 0 {self.width}x{self.height}x24"] + cmd
@@ -121,13 +137,13 @@ class Game:
     def record(self, mapname: str, seconds: float, bots: int, timescale: float = 1.0,
                follow_every: float = 15.0, demo: str = "mapvideo") -> Path:
         """Startet die Map lokal, holt Bots dazu und nimmt eine Demo auf (Zuschauer folgt Bots)."""
-        extra = [
-            "+set", "sv_pure", "0", "+set", "rconpassword", self.pw, "+set", "sv_maxclients", "24",
-            "+set", "omnibot_enable", "1" if bots else "0", "+set", "g_doWarmup", "0", "+set", "g_warmup", "0",
-            "+set", "timelimit", "60", "+set", "g_gametype", "2", "+set", "com_maxfps", "125",
-            "+set", "sv_hostname", "mapvideo", "+set", "g_teamForceBalance", "0", "+set", "cg_draw2D", "1",
-            "+devmap", mapname,
-        ]
+        rec_cfg = self._cfg("mv_record.cfg", {
+            "sv_pure": "0", "rconpassword": self.pw, "sv_maxclients": "24",
+            "omnibot_enable": "1" if bots else "0", "g_doWarmup": "0", "g_warmup": "0",
+            "timelimit": "60", "g_gametype": "2", "com_maxfps": "125",
+            "sv_hostname": "mapvideo", "g_teamForceBalance": "0", "cg_draw2D": "1",
+        }, [f"devmap {mapname}"])
+        extra = ["+exec", rec_cfg]
         proc = self._start(extra, sound=False, logname="record.log")
         try:
             self._wait_up(proc)
@@ -169,10 +185,11 @@ class Game:
 
     # ------------------------------------------------------------ Render
     def render(self, demo: str, cam_frames: list[tuple[float, ...]], after_frames: int, out_name: str,
-               sound: bool, crf: int = 18, preset: str = "slow", timeout: float = 7200) -> Path:
+               sound: bool, vcodec: str = "-c:v libx264 -preset ultrafast -crf 12 -pix_fmt yuv420p",
+               timeout: float = 14400) -> Path:
         """Demo abspielen: erst Kamerafahrten (freecam), danach after_frames Bilder normale Ansicht."""
         scripts = self._write_camera_scripts(cam_frames, after_frames)
-        pipe = (f"-preset {preset} -crf {crf} -vcodec libx264 -pix_fmt yuv420p -r {self.fps} "
+        pipe = (f"{vcodec} -r {self.fps} "
                 f"-codec:a aac -b:a 192k -movflags faststart")
         (self.mod / "mv_render.cfg").write_text("\n".join([
             "set cg_draw2D 0", "set cg_drawSpectatorNames 0", "set cg_drawGun 1", "set cg_fov 90", "set cg_drawCrosshair 0",

@@ -51,3 +51,15 @@ class Basic(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CmdlineLimitTest(unittest.TestCase):
+    def test_under_32_entries(self):
+        import tempfile
+        from mapvideo.game import Game
+        with tempfile.TemporaryDirectory() as d:
+            g = Game(Path(d), Path(d) / "home", 1920, 1080, 60, xvfb=True)
+            for extra in (["+exec", "mv_record.cfg"],
+                          ["+set", "com_maxfps", "0", "+set", "cg_draw2D", "0", "+demo", "x", "+wait", "30", "+exec", "r.cfg"]):
+                cmd = g._cmd(extra, False)
+                self.assertLessEqual(sum(1 for a in cmd if a.startswith("+")), 32)
