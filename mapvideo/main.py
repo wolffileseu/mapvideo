@@ -26,6 +26,7 @@ from .pk3 import MapInfo, read_map
 from .setup import clean_game, ensure_ffmpeg, ensure_game
 from .video import Editor, Segment
 from . import wolffiles, encoder
+from .thumbnail import PsdTemplate, find_template, split_title
 
 IS_WIN = platform.system() == "Windows"
 
@@ -41,6 +42,7 @@ gameplay_sekunden = 150      # Bots spielen (ohne Wegpunkte: Detailaufnahmen)
 qualitaet = 18               # 14 = sehr gut/groß, 23 = kleiner
 encoder = "auto"            # auto = Grafikkarte nutzen wenn möglich (NVIDIA/Intel/AMD), "libx264" = nur Prozessor
 abspann_sekunden = 6
+intro = true                 # Wolffiles-Intro vorn (eigenes: vorlage/intro.mp4)
 
 [bots]
 anzahl = 12                  # 6 gegen 6
@@ -54,17 +56,26 @@ hochladen = true
 sichtbarkeit = "private"     # private, unlisted oder public
 vor_upload_pruefen = true    # vor jedem Upload anhalten: Titel/Tags/Beschreibung/Vorschaubild ändern
 playlist = ""                # optional: Playlist-ID
-tags = ["Wolfenstein", "Enemy Territory", "ET", "ET Legacy", "Map", "wolffiles"]
-titel = "{titel} – Wolfenstein: Enemy Territory Map"
-beschreibung = '''{titel}{autor_zeile}
-Map: {mapname}.pk3
+tags = ["Wolfenstein", "Enemy Territory", "ET", "ET Legacy", "W:ET", "Map", "Wolffiles"]
+titel = "{titel} – {spiel} Map"
+# Platzhalter: {titel} {mapname} {spiel} {autor} {briefing} {wolffiles_link} {bots_zeile} {hashtags} {kapitel}
+beschreibung = '''{briefing}
 
-▶ Download: {wolffiles_link}
+🎮 Game: {spiel}
+🗺️ Map: {titel} ({mapname})
+🛠️ Created by: {autor}
 
-Automatischer Überflug und Gameplay mit Bots, aufgenommen mit ET: Legacy.
-Tausende weitere Maps, Mods und Tools: https://wolffiles.eu
+⬇️ Download: {wolffiles_link}{bots_zeile}
 
-#Wolfenstein #EnemyTerritory #ETLegacy'''
+⏱️ Chapters:
+{kapitel}
+
+🏷️ Tags:
+{hashtags}
+
+🎥 Automatic flyover and bot gameplay, recorded with ET: Legacy.
+🌐 Wolffiles.eu – the community archive for Wolfenstein: Enemy Territory, Return to Castle Wolfenstein & more:
+over 7,500 files and 4,500 maps, server tracker, server browser and Wayback archive → https://wolffiles.eu'''
 """
 
 
@@ -91,6 +102,11 @@ def load_config(base: Path) -> dict:
         cfg_file.write_text(DEFAULT_CONFIG, encoding="utf-8")
     defaults = tomllib.loads(DEFAULT_CONFIG)
     user = tomllib.loads(cfg_file.read_text(encoding="utf-8"))
+    yt = user.get("youtube", {})
+    if "Automatischer Überflug" in yt.get("beschreibung", ""):   # alte deutsche Vorlage → neue englische
+        yt.pop("beschreibung", None)
+        if yt.get("titel") == "{titel} – Wolfenstein: Enemy Territory Map":
+            yt.pop("titel")
     for sec, vals in defaults.items():
         vals.update(user.get(sec, {}))
     return defaults
@@ -171,6 +187,8 @@ def process(src: Path, base: Path, cfg: dict, log) -> list[Path]:
             if gpu:
                 soft = any(x in gpu.lower() for x in ("llvmpipe", "softpipe", "software", "gdi generic"))
                 log(f"   Grafik: {gpu}" + (" – ohne Grafikkarte (Software), Rendern dauert länger" if soft else ""))
+            intro_file = find_intro(base) if v.get("intro", True) else None
+            intro_s = Editor.duration(ffdir / ("ffprobe.exe" if IS_WIN else "ffprobe"), intro_file) if intro_file else 0.0
             ffmpeg_bin = ffdir / ("ffmpeg.exe" if IS_WIN else "ffmpeg")
             enc = encoder.detect(ffmpeg_bin, str(v.get("encoder", "auto")), log)
             log("   Rendern …")
@@ -195,21 +213,38 @@ def process(src: Path, base: Path, cfg: dict, log) -> list[Path]:
                      music=random.choice(music_files) if music_files else None,
                      music_volume=float(cfg["musik"]["lautstaerke"]),
                      outro_seconds=float(v["abspann_sekunden"]), vcodec=encoder.final(enc, int(v["qualitaet"])),
-                     gameplay_label="Gameplay mit Bots", link=link_short)
+                     gameplay_label="Bot Gameplay", link=link_short, intro=intro_file)
             best = max(shots, key=lambda s: len(s.frames) if s.kind == "orbit" else 0)
-            thumb = ed.thumbnail(raw, sum(len(s.frames) for s in shots[:shots.index(best)]) + len(best.frames) // 2,
-                                 info.title, out_dir / f"{info.mapname}.jpg")
+            shot_png = out_dir / f"{info.mapname}_bild.png"
+            ed.frame(raw, sum(len(s.frames) for s in shots[:shots.index(best)]) + len(best.frames) // 2, shot_png)
             raw.unlink(missing_ok=True)
             log(f"   Fertig: {final} (Schnitt {time.time() - t:.0f} s)")
 
             yt = cfg["youtube"]
-            fields = {"titel": info.title, "mapname": info.mapname, "autor": info.author or "", "wolffiles_link": link,
-                      "autor_zeile": f"\nvon {info.author}" if info.author else ""}
+            game_name = wolffiles.GAME_NAMES.get(wf.game if wf and wf.game else "ET", "Wolfenstein: Enemy Territory")
+            bots_url = wolffiles.bots_page(info.mapname) if after else None
+            tags = list(dict.fromkeys(list(yt["tags"]) + [info.mapname, info.title]))
+            fields = {"titel": info.title, "mapname": info.mapname, "spiel": game_name,
+                      "autor": info.author or (wf.author if wf else None) or "???",
+                      "briefing": info.briefing or f"{info.title} – a map for {game_name}.",
+                      "wolffiles_link": link,
+                      "bots_zeile": f"\n🤖 Download bot files (Omni-Bot waypoints): {bots_url}" if bots_url else "",
+                      "hashtags": " ".join(dict.fromkeys(
+                          "#" + "".join(ch for w in t.split() for ch in (w if any(c.isupper() for c in w) else w.capitalize())
+                                        if ch.isalnum()) for t in tags)),
+                      "kapitel": chapters(intro_s, sum(len(s.frames) for s in shots) / fps,
+                                          (after or sum(len(s.frames) for s in detail)) / fps, bool(after),
+                                          float(v["abspann_sekunden"])),
+                      # alte Platzhalter
+                      "autor_zeile": f"\nby {info.author}" if info.author else ""}
             title = yt["titel"].format(**fields)
             desc = yt["beschreibung"].format(**fields)
-            tags = list(dict.fromkeys(list(yt["tags"]) + [info.mapname, info.title]))
+            thumb_txt = list(split_title(info.title)) + [f"by {fields['autor']}" if fields["autor"] != "???" else f"{info.mapname}.pk3"]
+            banner = BANNERS.get(wf.game if wf and wf.game else "ET", "Map")
+            thumb = out_dir / f"{info.mapname}.jpg"
+            make_thumbnail(base, ed, shot_png, thumb, info.title, thumb_txt, banner, log)
             meta = out_dir / f"{info.mapname}.txt"
-            write_meta(meta, title, tags, desc)
+            write_meta(meta, title, tags, desc, thumb_txt)
             if yt["hochladen"]:
                 if yt.get("vor_upload_pruefen", True):
                     log(f"   Bitte prüfen: {meta.name} (Titel, Tags, Beschreibung) und {thumb.name} (Vorschaubild)")
@@ -219,7 +254,11 @@ def process(src: Path, base: Path, cfg: dict, log) -> list[Path]:
                         log("   Nicht hochgeladen.")
                         results.append(final)
                         continue
-                    title, tags, desc = read_meta(meta, title, tags, desc)
+                    old_thumb = list(thumb_txt)
+                    title, tags, desc, thumb_txt = read_meta(meta, title, tags, desc, thumb_txt)
+                    if thumb_txt != old_thumb:
+                        make_thumbnail(base, ed, shot_png, thumb, info.title, thumb_txt, banner, log)
+                        log("   Vorschaubild mit neuen Texten erstellt")
                 from .youtube import upload
                 log("   Lade auf YouTube hoch …")
                 url = upload(base, final, title, desc, tags, privacy=yt["sichtbarkeit"], thumbnail=thumb,
@@ -232,11 +271,61 @@ def process(src: Path, base: Path, cfg: dict, log) -> list[Path]:
     return results
 
 
-def write_meta(path: Path, title: str, tags: list[str], desc: str) -> None:
-    path.write_text(f"Titel: {title}\nTags: {', '.join(tags)}\nBeschreibung:\n{desc}\n", encoding="utf-8")
+def _ts(sec: float) -> str:
+    sec = int(round(sec))
+    return f"{sec // 60}:{sec % 60:02d}"
 
 
-def read_meta(path: Path, title: str, tags: list[str], desc: str) -> tuple[str, list[str], str]:
+def chapters(intro: float, flyover: float, second: float, bots: bool, outro: float) -> str:
+    """YouTube-Kapitel: erstes bei 0:00, jedes mind. 10 s – zu kurze werden mit dem Nachbarn zusammengelegt."""
+    parts = [("Intro", intro), ("Flyover", flyover), ("Bot gameplay" if bots else "Detail shots", second), ("Outro", outro)]
+    parts = [p for p in parts if p[1] >= 0.5]
+    merged: list[list] = []
+    for name, dur in parts:
+        if merged and merged[-1][1] < 10:          # Vorgänger zu kurz → zusammenlegen
+            merged[-1] = [merged[-1][0] + " & " + name.lower(), merged[-1][1] + dur]
+        elif merged and dur < 10:                  # dieses zu kurz → an den Vorgänger hängen
+            merged[-1][1] += dur
+        else:
+            merged.append([name, dur])
+    lines, t = [], 0.0
+    for name, dur in merged:
+        lines.append(f"{_ts(t)} {name}")
+        t += dur
+    return "\n".join(lines)
+
+
+def find_intro(base: Path) -> Path | None:
+    own = base / "vorlage" / "intro.mp4"
+    if own.exists():
+        return own
+    bundled = Path(__file__).parent / "assets" / "intro.mp4"
+    return bundled if bundled.exists() else None
+
+
+BANNERS = {"ET": "Enemy Territory Map", "RtCW": "RtCW Map", "ET Quake Wars": "ET: Quake Wars Map",
+           "True Combat Elite": "TC: Elite Map", "ETFortress": "ET: Fortress Map"}
+
+
+def make_thumbnail(base: Path, ed: Editor, shot: Path, out: Path, title: str, texts: list[str], banner: str, log) -> Path:
+    """Vorschaubild aus der PSD-Vorlage (Ordner „vorlage“ oder mitgeliefert), sonst einfache Variante."""
+    tpl = find_template(base)
+    if tpl:
+        try:
+            from PIL import Image
+            PsdTemplate(tpl, base).render(Image.open(shot), texts[0], texts[1], texts[2], banner, out)
+            return out
+        except Exception as e:  # noqa: BLE001
+            log(f"   PSD-Vorlage nicht nutzbar ({e}) – einfaches Vorschaubild")
+    return ed.thumbnail_from(shot, title, out)
+
+
+def write_meta(path: Path, title: str, tags: list[str], desc: str, thumb: list[str] | None = None) -> None:
+    th = f"Vorschaubild: {' | '.join(thumb)}\n" if thumb else ""
+    path.write_text(f"Titel: {title}\nTags: {', '.join(tags)}\n{th}Beschreibung:\n{desc}\n", encoding="utf-8")
+
+
+def read_meta(path: Path, title: str, tags: list[str], desc: str, thumb: list[str] | None = None):
     """Vom Nutzer bearbeitete Angaben zurücklesen (Format wie write_meta)."""
     text = path.read_text(encoding="utf-8-sig")
     head, _, body = text.partition("Beschreibung:")
@@ -246,9 +335,14 @@ def read_meta(path: Path, title: str, tags: list[str], desc: str) -> tuple[str, 
             title = val.strip()
         elif key.strip().lower() == "tags":
             tags = [t.strip() for t in val.split(",") if t.strip()]
+        elif key.strip().lower() == "vorschaubild" and thumb is not None:
+            parts = [p.strip() for p in val.split("|")]
+            thumb = (parts + ["", "", ""])[:3]
     if body.strip():
         desc = body.strip("\n").split("\nYouTube: ")[0].strip()
-    return title, tags, desc
+    if thumb is None:
+        return title, tags, desc
+    return title, tags, desc, thumb
 
 
 def _has_display() -> bool:

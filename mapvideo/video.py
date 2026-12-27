@@ -63,7 +63,7 @@ class Editor:
     def build(self, raw: Path, segments: list[Segment], title: str, author: str | None, mapname: str,
               out: Path, music: Path | None = None, music_volume: float = 0.22, outro_seconds: float = 6.0,
               gameplay_label: str = "Gameplay", vcodec: str = "-c:v libx264 -preset medium -crf 19 -pix_fmt yuv420p",
-              link: str = "wolffiles.eu") -> Path:
+              link: str = "wolffiles.eu", intro: Path | None = None) -> Path:
         info = probe(self.ffprobe, raw)
         has_audio = any(s.get("codec_type") == "audio" for s in info["streams"])
         fps = self.fps
@@ -112,16 +112,33 @@ class Editor:
         lines.append(f"{inter}concat=n={k + 1}:v=1:a=1[cv][ca]")
         # Wasserzeichen
         lines.append("[cv]" + self._draw("wolffiles.eu", 0.022, "w-text_w-w*0.025", "h-text_h-h*0.03", 0, 10 ** 6, fade=0.01,
-                                         color="white@0.55") + "[vout]")
+                                         color="white@0.55") + "[mv]")
         total = sum((s.end - s.start) / fps for s in segments) + o
         inputs = ["-i", str(raw)]
         if music:
             inputs += ["-stream_loop", "-1", "-i", str(music)]
             lines.append(f"[1:a]volume={music_volume},afade=t=in:st=0:d=2,afade=t=out:st={max(0, total - 4):.2f}:d=4,"
                          f"atrim=duration={total:.3f}[mus]")
-            lines.append("[ca][mus]amix=inputs=2:duration=first:dropout_transition=0:normalize=0[aout]")
+            lines.append("[ca][mus]amix=inputs=2:duration=first:dropout_transition=0:normalize=0[ma]")
         else:
-            lines.append("[ca]anull[aout]")
+            lines.append("[ca]anull[ma]")
+        if intro and intro.exists():
+            # Wolffiles-Intro vorn dran (eigener Ton, ohne Wasserzeichen)
+            n = 2 if music else 1
+            ii = probe(self.ffprobe, intro)
+            idur = float(ii["format"]["duration"])
+            inputs += ["-i", str(intro)]
+            lines.append(f"[{n}:v]scale={self.w}:{self.h}:force_original_aspect_ratio=decrease,"
+                         f"pad={self.w}:{self.h}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps={fps},format=yuv420p[iv]")
+            if any(st.get("codec_type") == "audio" for st in ii["streams"]):
+                lines.append(f"[{n}:a]aresample=48000,aformat=channel_layouts=stereo,apad,atrim=duration={idur:.3f}[ia]")
+            else:
+                lines.append(f"anullsrc=r=48000:cl=stereo,atrim=duration={idur:.3f}[ia]")
+            lines.append("[mv]format=yuv420p[mv2]")
+            lines.append("[iv][ia][mv2][ma]concat=n=2:v=1:a=1[vout][aout]")
+        else:
+            lines.append("[mv]null[vout]")
+            lines.append("[ma]anull[aout]")
 
         script = self.tmp / "filter.txt"
         script.write_text(";\n".join(lines), encoding="utf-8")
@@ -133,11 +150,21 @@ class Editor:
             raise RuntimeError("ffmpeg-Schnitt fehlgeschlagen: " + r.stderr[-2000:])
         return out
 
-    def thumbnail(self, raw: Path, frame: int, title: str, out: Path) -> Path:
-        vf = (f"select='eq(n\\,{frame})',scale=1280:720,"
+    @staticmethod
+    def duration(ffprobe: Path, f: Path) -> float:
+        return float(probe(ffprobe, f)["format"]["duration"])
+
+    def frame(self, raw: Path, frame: int, out: Path) -> Path:
+        """Ein Bild aus dem Rohvideo (ohne Einblendungen) als PNG."""
+        subprocess.run([str(self.ffmpeg), "-v", "error", "-y", "-i", str(raw), "-vf", f"select='eq(n\\,{frame})'",
+                        "-frames:v", "1", str(out)], check=True, capture_output=True)
+        return out
+
+    def thumbnail_from(self, image: Path, title: str, out: Path) -> Path:
+        vf = ("scale=1280:720,"
               + self._draw(title, 0.11, "(w-text_w)/2", "h*0.70", 0, 10 ** 6, fade=0.01, box=True)
               + "," + self._draw("Wolfenstein: Enemy Territory", 0.05, "(w-text_w)/2", "h*0.08", 0, 10 ** 6, fade=0.01,
                                  color="0xf0c040"))
-        subprocess.run([str(self.ffmpeg), "-v", "error", "-y", "-i", str(raw), "-vf", vf, "-frames:v", "1", "-q:v", "2", str(out)],
+        subprocess.run([str(self.ffmpeg), "-v", "error", "-y", "-i", str(image), "-vf", vf, "-frames:v", "1", "-q:v", "2", str(out)],
                        check=True, capture_output=True)
         return out

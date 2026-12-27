@@ -22,6 +22,7 @@ class WfFile:
     download_url: str
     game: str | None
     category: str | None
+    author: str | None = None
 
     @property
     def short_url(self) -> str:
@@ -35,7 +36,8 @@ def _get(path: str, params: dict | None = None) -> dict:
 
 
 def _wf(r: dict) -> WfFile:
-    return WfFile(r["id"], r["title"], r["slug"], r.get("map_name"), r["url"], r["download_url"], r.get("game"), r.get("category"))
+    return WfFile(r["id"], r["title"], r["slug"], r.get("map_name"), r["url"], r["download_url"], r.get("game"), r.get("category"),
+                  (r.get("original_author") or "").strip() or None)
 
 
 def by_map(mapname: str) -> WfFile | None:
@@ -120,3 +122,17 @@ def fetch_waypoints(mapname: str, nav_dir: Path, log=print) -> bool:
         return False
     log(f"   Bot-Wegpunkte von Wolffiles: {best['title']} ({best['url']})")
     return True
+
+
+GAME_NAMES = {"ET": "Wolfenstein: Enemy Territory", "RtCW": "Return to Castle Wolfenstein",
+              "ET Quake Wars": "Enemy Territory: Quake Wars", "True Combat Elite": "True Combat: Elite",
+              "ETFortress": "ET: Fortress", "Wolf Classic": "Wolfenstein 3D"}
+
+
+def bots_page(mapname: str) -> str | None:
+    """Wolffiles-Seite mit Omni-Bot-Wegpunkten für die Map (für die Beschreibung)."""
+    try:
+        res = _get("/bots/" + urllib.parse.quote(mapname.lower()))["results"]
+    except Exception:  # noqa: BLE001
+        return None
+    return res[0]["url"] if res else None

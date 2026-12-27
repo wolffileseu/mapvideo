@@ -63,3 +63,29 @@ class CmdlineLimitTest(unittest.TestCase):
                           ["+set", "com_maxfps", "0", "+set", "cg_draw2D", "0", "+demo", "x", "+wait", "30", "+exec", "r.cfg"]):
                 cmd = g._cmd(extra, False)
                 self.assertLessEqual(sum(1 for a in cmd if a.startswith("+")), 32)
+
+
+class ThumbnailTextTest(unittest.TestCase):
+    def test_split_title(self):
+        from mapvideo.thumbnail import split_title
+        self.assertEqual(split_title("Supply Depot"), ("SUPPLY", "DEPOT"))
+        self.assertEqual(split_title("Thud in the Grass B2"), ("THUD IN THE", "GRASS B2"))
+        self.assertEqual(split_title("Oasis"), ("", "OASIS"))
+
+    def test_meta_roundtrip(self):
+        from mapvideo.main import read_meta, write_meta
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "m.txt"
+            write_meta(p, "T", ["a", "b"], "Line 1\n\nLine 2", ["SUPPLY", "DEPOT", "by X"])
+            p.write_text(p.read_text(encoding="utf-8").replace("by X", "by Y"), encoding="utf-8")
+            t, tags, desc, th = read_meta(p, "", [], "", ["", "", ""])
+            self.assertEqual((t, tags, desc, th), ("T", ["a", "b"], "Line 1\n\nLine 2", ["SUPPLY", "DEPOT", "by Y"]))
+
+    def test_psd_template_renders(self):
+        from PIL import Image
+        from mapvideo.thumbnail import PsdTemplate, ASSETS
+        with tempfile.TemporaryDirectory() as d:
+            out = Path(d) / "t.jpg"
+            PsdTemplate(ASSETS / "thumbnail_vorlage.psd").render(Image.new("RGB", (1920, 1080), (40, 60, 90)),
+                                                                 "SUPPLY", "DEPOT", "by X", "Enemy Territory Map", out)
+            self.assertEqual(Image.open(out).size, (1280, 720))

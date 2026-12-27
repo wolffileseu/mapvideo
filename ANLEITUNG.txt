@@ -104,6 +104,24 @@ Wichtig zu YouTube:
   - Upload ausschalten: in einstellungen.toml  hochladen = false
 
 
+INTRO, VORSCHAUBILD, BESCHREIBUNG
+---------------------------------
+- Jedes Video beginnt mit dem Wolffiles-Intro (9 Sekunden). Abschalten:
+  in einstellungen.toml  intro = false.  Eigenes Intro: Datei
+  vorlage\intro.mp4  anlegen.
+- Das Vorschaubild entsteht aus der Photoshop-Vorlage (eingebaut). Eigene
+  Vorlage: vorlage\<name>.psd – Ebenen „BILD (hier austauschen)“,
+  „Text Titel weiss“, „Text Titel rot“, „Text Untertitel“, „Text Banner“.
+  Schriften (.ttf/.otf) können mit in den Ordner „vorlage“.
+- Beim Prüfen vor dem Upload steht in der .txt-Datei eine Zeile
+    Vorschaubild: SUPPLY | DEPOT | by Splash Damage
+  (weißer Titel | roter Titel | Untertitel). Ändern, speichern, Enter –
+  das Vorschaubild wird mit den neuen Texten neu erstellt.
+- Beschreibung ist auf Englisch (Text aus der Map, Spiel, Autor, Download-
+  und Bot-Link von Wolffiles, Kapitel, Tags). Vorlage in einstellungen.toml
+  unter [youtube] beschreibung, Platzhalter stehen darüber.
+
+
 TEMPO
 -----
 Das Programm kodiert das Video mit der Grafikkarte, wenn möglich (NVIDIA NVENC,
