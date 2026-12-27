@@ -279,6 +279,14 @@ def process(src: Path, base: Path, cfg: dict, log) -> list[Path]:
             t = time.time()
             raw = g.render("mapvideo", cam, after, f"raw_{info.mapname}", sound=IS_WIN or _has_display(),
                            vcodec=encoder.intermediate(enc))
+            if enc != "libx264" and not _video_ok(ffdir, raw):
+                # Grafikkarten-Encoder hat beim echten Video versagt (Test bestanden, Video kaputt) → Prozessor
+                hint = _ffmpeg_log_tail(raw)
+                log(f"   {enc} hat kein gültiges Video erzeugt{': ' + hint if hint else ''} – neuer Versuch mit Prozessor (x264)")
+                encoder.mark_broken(ffmpeg_bin, enc)
+                enc = "libx264"
+                raw = g.render("mapvideo", cam, after, f"raw_{info.mapname}", sound=IS_WIN or _has_display(),
+                               vcodec=encoder.intermediate(enc))
             log(f"   Gerendert in {time.time() - t:.0f} s")
 
             segs, f0 = [], 0
@@ -427,6 +435,23 @@ def read_meta(path: Path, title: str, tags: list[str], desc: str, thumb: list[st
     if thumb is None:
         return title, tags, desc
     return title, tags, desc, thumb
+
+
+def _video_ok(ffdir: Path, video: Path) -> bool:
+    try:
+        return Editor.duration(ffdir / ("ffprobe.exe" if IS_WIN else "ffprobe"), video) > 1.0
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _ffmpeg_log_tail(video: Path) -> str:
+    """Letzte Fehlerzeile aus dem ffmpeg-Log, das ET:Legacy neben das Video schreibt."""
+    try:
+        lines = [l.strip() for l in Path(str(video) + "-log.txt").read_text(encoding="utf-8", errors="replace").splitlines()
+                 if l.strip() and not l.startswith(("frame=", "  "))]
+        return lines[-1][:200] if lines else ""
+    except OSError:
+        return ""
 
 
 def _has_display() -> bool:

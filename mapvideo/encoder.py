@@ -18,6 +18,14 @@ PROFILES = {
 }
 
 _cache: dict[str, str] = {}
+_broken: set[str] = set()
+
+
+def mark_broken(ffmpeg: Path, enc: str) -> None:
+    """Encoder für den Rest der Sitzung nicht mehr wählen."""
+    _broken.add(enc)
+    for k in [k for k, v in _cache.items() if v == enc]:
+        del _cache[k]
 
 
 def detect(ffmpeg: Path, wanted: str = "auto", log=print) -> str:
@@ -30,16 +38,19 @@ def detect(ffmpeg: Path, wanted: str = "auto", log=print) -> str:
     for enc in candidates:
         if enc == "libx264":
             break
+        if enc in _broken:
+            continue
         try:
             r = subprocess.run([str(ffmpeg), "-hide_banner", "-v", "error", "-f", "lavfi", "-i",
-                                "color=c=black:s=1280x720:r=30:d=0.5", *PROFILES[enc][0].split(), "-f", "null", "-"],
+                                "testsrc2=s=1920x1080:r=60:d=1", *PROFILES[enc][0].split(), "-f", "null", "-"],
                                capture_output=True, timeout=30)
             if r.returncode == 0:
                 chosen = enc
                 break
             err = (r.stderr or b"").decode("utf-8", "replace").strip().splitlines()
+            err = [l for l in err if "Nothing was written" not in l and "Conversion failed" not in l] or err
             if err:
-                log(f"   {enc} nicht nutzbar: {err[-1][:200]}")
+                log(f"   {enc} nicht nutzbar: {err[0][:200]}")
         except (subprocess.SubprocessError, OSError, KeyError):
             continue
     names = {"h264_nvenc": "NVIDIA NVENC", "h264_qsv": "Intel Quick Sync", "h264_amf": "AMD AMF", "libx264": "Prozessor (x264)"}

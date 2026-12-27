@@ -38,6 +38,8 @@ _RULES: list[tuple[str, str]] = [
     (r"Aufnahme läuft \(([\d.]+) Min\.\) …", r"Recording (\1 min) …"),
     (r"Grafik: ", "Graphics: "),
     (r" – ohne Grafikkarte \(Software\), Rendern dauert länger", " – no graphics card (software), rendering takes longer"),
+    (r"(\S+) hat kein gültiges Video erzeugt", r"\1 produced no valid video"),
+    (r" – neuer Versuch mit Prozessor \(x264\)", " – retrying with the CPU (x264)"),
     (r"(\S+) nicht nutzbar: ", r"\1 not usable: "),
     (r"Video-Encoder: Prozessor \(x264\)", "Video encoder: CPU (x264)"),
     (r"Video-Encoder: ", "Video encoder: "),
