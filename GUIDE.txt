@@ -1,0 +1,166 @@
+WOLFFILES MAP-VIDEO
+===================
+
+Turns an ET map (.pk3) into a video of about 4 minutes, automatically:
+
+  0. Wolffiles intro (10 seconds, with its own sound)
+  1. Title with map name and author
+  2. Flyover: camera paths over the map (objectives, spawns, the mapper's
+     camera spots) with the objectives shown on screen
+  3. Gameplay with bots (6 vs 6). If there are no bot waypoints for the
+     map, you get detail shots instead.
+  4. Outro with „Download: wolffiles.eu/…“
+
+If you like, the video is then uploaded straight to YouTube – with the link
+to the map on Wolffiles in the outro and in the description.
+
+Get maps straight from Wolffiles (command prompt in the program folder):
+  WolffilesMapVideo.exe --wolffiles adlernest       (map name, link or slug)
+  WolffilesMapVideo.exe --neueste 5                 (the 5 newest maps)
+
+Note: folder and setting names are German. „input“ = input, „fertig“ =
+finished videos, „musik“ = music, „daten“ = program data, „vorlage“ = your
+own templates, einstellungen.toml = settings.
+
+
+START
+-----
+Put WolffilesMapVideo.exe into its own folder and start it.
+On the first start it asks for the language (1 = Deutsch, 2 = English).
+Change it later in einstellungen.toml:  sprache = "en"  or  "de".
+
+On the first start the program downloads once (about 400 MB):
+  - ET: Legacy (a clean install, used only for the videos)
+  - the original Enemy Territory data (pak0–pak2)
+  - ffmpeg (video editing)
+Everything goes into the „daten“ folder. Your own ET is not touched.
+
+Then just drop .pk3 or .zip files into the „input“ folder.
+The program processes them one after another:
+  - finished videos:     folder „fertig“ (MP4, thumbnail, title/description)
+  - processed maps:      input\erledigt
+  - maps with errors:    input\fehler   (details in daten\mapvideo.log)
+
+During recording and rendering a game window opens – please don't close it
+and don't play games on the PC meanwhile. One map takes about 10–30 minutes
+(recording with bots, then rendering and editing – much faster with a
+graphics card).
+
+
+BOT WAYPOINTS
+-------------
+The program looks for waypoints in this order:
+  1. your own: put <mapname>.way and <mapname>_goals.gm into the „input“
+     folder too (or into the .zip)
+  2. shipped with ET: Legacy (about 1,300 maps)
+  3. automatically from Wolffiles (bots category, over 1,300 uploads –
+     also from RAR archives, Wolffiles unpacks them itself)
+Without waypoints you get detail shots of the map instead of bot gameplay.
+
+
+MUSIC
+-----
+- Put MP3s into the „musik“ folder – one is picked at random per video.
+- The video gets as long as the song (flyover and bot gameplay in a 90:150
+  ratio). Turn off: [musik] laenge_nach_musik = false.
+- Default: music only, no game sound. Game sound back on:
+  [musik] spielsound = true  (music then plays quietly underneath,
+  volume „lautstaerke“).
+- Without songs in the folder you get the normal game sound.
+- YouTube: only use music you are allowed to use (e.g. your own Suno songs
+  on a paid plan, or the YouTube Audio Library).
+
+
+SETTINGS
+--------
+In „einstellungen.toml“ (created on the first start, open it with a text
+editor): language, resolution, frame rate, lengths, number of bots,
+quality, YouTube title/description/tags/visibility. Each line has a comment.
+
+
+YOUTUBE SETUP (once, about 10 minutes)
+--------------------------------------
+  1. Open https://console.cloud.google.com, sign in with the Google account
+     of your YouTube channel, create a new project (e.g. „Wolffiles Video“).
+  2. „APIs & Services“ → „Library“ → „YouTube Data API v3“ → Enable.
+  3. „OAuth consent screen“ (or „Google Auth Platform“): type „External“,
+     enter app name and e-mail. Add your own Google account under
+     „Test users“ (Audience).
+  4. „Credentials“ → „Create credentials“ → „OAuth client ID“ →
+     application type „Desktop app“ → download JSON.
+  5. Rename the file to „client_secret.json“ and put it next to
+     WolffilesMapVideo.exe.
+  6. On the first upload your browser opens: sign in, pick the channel,
+     warning „Google hasn't verified this app“ → „Advanced“ → „Continue“.
+     A token.json is created next to the exe – from then on it's automatic.
+
+Before each upload the program pauses (turn off: vor_upload_pruefen = false):
+  - fertig\<mapname>.txt   title, tags (comma separated) and description –
+                            edit with a text editor and save
+  - fertig\<mapname>.jpg   thumbnail – can be replaced by your own image
+                            (JPG, 1280x720) with the same name
+  - fertig\<mapname>.mp4   the video to watch
+Then press Enter in the program window (or n + Enter = don't upload).
+The templates for title, description and tags are in einstellungen.toml
+({titel}, {autor}, {mapname} … are filled in automatically).
+
+Good to know about YouTube:
+  - Custom thumbnails need a verified channel (verify your phone number
+    once: youtube.com/verify).
+  - As long as Google hasn't audited your project, YouTube sets uploaded
+    videos to „Private“. Publish them in YouTube Studio with one click –
+    or request the audit („YouTube API Services – Audit and Quota
+    Extension“ form).
+  - In testing mode the sign-in expires after 7 days. Then delete
+    token.json and sign in again, or set the consent screen to
+    „In production“.
+  - Without a quota extension at most about 6 uploads per day.
+  - Turn uploads off: in einstellungen.toml  hochladen = false
+
+
+INTRO, THUMBNAIL, DESCRIPTION
+-----------------------------
+- Every video starts with the Wolffiles intro. Turn off: intro = false.
+  Your own intro: create vorlage\intro.mp4.
+- The thumbnail is made from the built-in Photoshop template. Your own
+  template: vorlage\<name>.psd – layers „BILD (hier austauschen)“ (image),
+  „Text Titel weiss“, „Text Titel rot“, „Text Untertitel“, „Text Banner“.
+  Fonts (.ttf/.otf) can go into the „vorlage“ folder as well.
+- When checking before the upload, the .txt file has a line
+    Vorschaubild: SUPPLY | DEPOT | by Splash Damage
+  (white title | red title | subtitle). Edit, save, Enter – the thumbnail
+  is recreated with the new texts.
+- The description is in English (text from the map, game, author, download
+  and bot links from Wolffiles, chapters, tags). Template in
+  einstellungen.toml under [youtube] beschreibung, placeholders above it.
+
+
+SPEED
+-----
+The program encodes with the graphics card if possible (NVIDIA NVENC,
+Intel Quick Sync, AMD AMF). The log shows what is used („Video encoder: …“).
+NVIDIA needs a recent driver – if the log says „h264_nvenc not usable:
+… driver …“, update the driver (nvidia.com or the NVIDIA app).
+On laptops with two graphics chips: Windows settings → System → Display →
+Graphics → add daten\etlegacy\etl.exe → Options → „High performance“.
+Image errors: set  encoder = "libx264"  in einstellungen.toml (CPU only,
+slower).
+
+
+LINUX
+-----
+Unpack WolffilesMapVideo-linux.tar.gz and start ./WolffilesMapVideo in its
+folder (64-bit, e.g. Ubuntu/Debian/Mint/Fedora). It downloads the Linux
+versions of ET: Legacy and ffmpeg itself. Needs a graphics driver with
+OpenGL. Without a screen (server/background): install the „xvfb“ package
+and start with
+  MAPVIDEO_XVFB=1 ./WolffilesMapVideo
+– it then renders invisibly (much slower without a graphics card).
+
+
+TROUBLESHOOTING
+---------------
+  - Detailed logs: daten\mapvideo.log, daten\home\record.log,
+    daten\home\render.log
+  - Video stutters or is black: update the graphics driver.
+  - Fresh setup: delete the „daten“ folder and start the program again.

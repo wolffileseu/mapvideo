@@ -26,12 +26,16 @@ from .pk3 import MapInfo, read_map
 from .setup import clean_game, ensure_ffmpeg, ensure_game
 from .video import Editor, Segment
 from . import wolffiles, encoder
+from .i18n import set_lang, tr
 from .thumbnail import PsdTemplate, find_template, split_title
 
 IS_WIN = platform.system() == "Windows"
 
 DEFAULT_CONFIG = """# Wolffiles Map-Video – Einstellungen
 # Änderungen gelten ab der nächsten Map.
+
+[allgemein]
+sprache = "de"               # de = Deutsch, en = English
 
 [video]
 breite = 1920
@@ -81,6 +85,58 @@ over 7,500 files and 4,500 maps, server tracker, server browser and Wayback arch
 """
 
 
+_EN_COMMENTS = [
+    ("# Wolffiles Map-Video – Einstellungen\n# Änderungen gelten ab der nächsten Map.",
+     "# Wolffiles Map-Video – settings\n# Changes apply from the next map on."),
+    ('sprache = "de"               # de = Deutsch, en = English', 'sprache = "en"               # language: de = Deutsch, en = English'),
+    ("# Kamerafahrten über die Map", "# flyover seconds (camera paths over the map)"),
+    ("# Bots spielen (ohne Wegpunkte: Detailaufnahmen)", "# bot gameplay seconds (without waypoints: detail shots)"),
+    ("# 14 = sehr gut/groß, 23 = kleiner", "# quality: 14 = best/large, 23 = smaller"),
+    ("# auto = Grafikkarte nutzen wenn möglich (NVIDIA/Intel/AMD), \"libx264\" = nur Prozessor",
+     "# auto = use the graphics card if possible (NVIDIA/Intel/AMD), \"libx264\" = CPU only"),
+    ("abspann_sekunden = 6", "abspann_sekunden = 6         # outro seconds"),
+    ("# Wolffiles-Intro vorn (eigenes: vorlage/intro.mp4)", "# Wolffiles intro at the start (own one: vorlage/intro.mp4)"),
+    ("# 6 gegen 6", "# number of bots (6 vs 6)"),
+    ("# MP3/OGG/WAV in den Ordner \"musik\" legen – pro Video wird eine zufällig gewählt",
+     "# put MP3/OGG/WAV files into the \"musik\" folder – one is picked at random per video"),
+    ("# false = nur Musik (kein Spielton). true = Spielton + Musik leise darunter",
+     "# game sound: false = music only. true = game sound + quiet music underneath"),
+    ("# Musik-Lautstärke, wenn spielsound = true", "# music volume when spielsound = true"),
+    ("# Videolänge = Länge des zufällig gewählten Songs (Überflug/Gameplay im selben Verhältnis)",
+     "# video length = length of the chosen song (flyover/gameplay keep their ratio)"),
+    ("hochladen = true", "hochladen = true             # upload to YouTube"),
+    ("# private, unlisted oder public", "# visibility: private, unlisted or public"),
+    ("# vor jedem Upload anhalten: Titel/Tags/Beschreibung/Vorschaubild ändern",
+     "# pause before each upload to edit title/tags/description/thumbnail"),
+    ("# optional: Playlist-ID", "# optional: playlist ID"),
+    ("# Platzhalter:", "# placeholders:"),
+]
+
+
+def default_config(lang: str) -> str:
+    text = DEFAULT_CONFIG
+    if lang == "en":
+        for de, en in _EN_COMMENTS:
+            text = text.replace(de, en, 1)
+    return text
+
+
+def ask_language() -> str:
+    """Beim ersten Start: Sprache wählen (ohne Konsole: Deutsch)."""
+    if not sys.stdin or not sys.stdin.isatty():
+        return "de"
+    print("\n  Sprache / Language\n  1 = Deutsch\n  2 = English\n")
+    while True:
+        try:
+            a = input("  > ").strip().lower()
+        except EOFError:
+            return "de"
+        if a in ("1", "d", "de", "deutsch", ""):
+            return "de"
+        if a in ("2", "e", "en", "english"):
+            return "en"
+
+
 def base_dir() -> Path:
     if getattr(sys, "frozen", False):
         return Path(sys.executable).resolve().parent
@@ -92,7 +148,7 @@ class Log:
         self.file = file
 
     def __call__(self, msg: str) -> None:
-        line = f"[{dt.datetime.now():%H:%M:%S}] {msg}"
+        line = f"[{dt.datetime.now():%H:%M:%S}] {tr(msg)}"
         print(line, flush=True)
         with open(self.file, "a", encoding="utf-8") as f:
             f.write(line + "\n")
@@ -101,9 +157,14 @@ class Log:
 def load_config(base: Path) -> dict:
     cfg_file = base / "einstellungen.toml"
     if not cfg_file.exists():
-        cfg_file.write_text(DEFAULT_CONFIG, encoding="utf-8")
+        cfg_file.write_text(default_config(ask_language()), encoding="utf-8")
     defaults = tomllib.loads(DEFAULT_CONFIG)
     user = tomllib.loads(cfg_file.read_text(encoding="utf-8"))
+    if "sprache" not in user.get("allgemein", {}):   # ältere Einstellungen: einmal fragen und eintragen
+        lang = ask_language()
+        cfg_file.write_text(f'[allgemein]\nsprache = "{lang}"               # de = Deutsch, en = English\n\n'
+                            + cfg_file.read_text(encoding="utf-8"), encoding="utf-8")
+        user = tomllib.loads(cfg_file.read_text(encoding="utf-8"))
     yt = user.get("youtube", {})
     if "Automatischer Überflug" in yt.get("beschreibung", ""):   # alte deutsche Vorlage → neue englische
         yt.pop("beschreibung", None)
@@ -111,6 +172,7 @@ def load_config(base: Path) -> dict:
             yt.pop("titel")
     for sec, vals in defaults.items():
         vals.update(user.get(sec, {}))
+    set_lang(defaults["allgemein"]["sprache"])
     return defaults
 
 
@@ -271,7 +333,7 @@ def process(src: Path, base: Path, cfg: dict, log) -> list[Path]:
                 if yt.get("vor_upload_pruefen", True):
                     log(f"   Bitte prüfen: {meta.name} (Titel, Tags, Beschreibung) und {thumb.name} (Vorschaubild)")
                     log("   in „fertig“ nach Wunsch ändern und speichern – dann hier Enter drücken (n + Enter = nicht hochladen).")
-                    answer = input("   Hochladen? [Enter = ja / n = nein] ").strip().lower()
+                    answer = input(tr("   Hochladen? [Enter = ja / n = nein] ")).strip().lower()
                     if answer.startswith("n"):
                         log("   Nicht hochgeladen.")
                         results.append(final)
@@ -387,9 +449,9 @@ def main() -> int:
     base = base_dir()
     for d in ("input", "fertig", "musik", "daten"):
         (base / d).mkdir(exist_ok=True)
+    cfg = load_config(base)
     log = Log(base / "daten" / "mapvideo.log")
     log(f"Wolffiles Map-Video {__version__} – Ordner: {base}")
-    cfg = load_config(base)
     if args.ohne_upload:
         cfg["youtube"]["hochladen"] = False
 

@@ -36,7 +36,8 @@ Das Programm arbeitet sie nacheinander ab:
 
 Während Aufnahme und Rendern öffnet sich ein Spielfenster – bitte nicht
 schließen und den PC nicht für Spiele nutzen. Pro Map dauert es etwa
-8–15 Minuten (4 Min. Aufnahme mit Bots, dann Rendern und Schnitt).
+10–30 Minuten (Aufnahme mit Bots, dann Rendern und Schnitt – mit Grafikkarte
+deutlich schneller).
 
 
 BOT-WEGPUNKTE
@@ -50,16 +51,10 @@ Das Programm sucht Wegpunkte in dieser Reihenfolge:
 Ohne Wegpunkte gibt es statt Bot-Gameplay Detailaufnahmen der Map.
 
 
-MUSIK (optional)
-----------------
-MP3/OGG/WAV-Dateien in den Ordner „musik“ legen. Pro Video wird eine
-zufällig gewählt und leise unter den Spielsound gelegt.
-Achtung YouTube: nur Musik verwenden, die du nutzen darfst
-(z. B. aus der YouTube-Audio-Mediathek).
-
-
-EINSTELLUNGEN
--------------
+EINSTELLUNGEN / SPRACHE
+-----------------------
+Beim ersten Start fragt das Programm nach der Sprache (1 = Deutsch,
+2 = English). Später ändern: in einstellungen.toml  sprache = "de" / "en".
 In „einstellungen.toml“ (entsteht beim ersten Start, mit Editor öffnen):
 Auflösung, Bildrate, Längen der Teile, Anzahl Bots, Qualität,
 YouTube-Titel/Beschreibung/Tags/Sichtbarkeit.
@@ -106,7 +101,7 @@ Wichtig zu YouTube:
 
 INTRO, VORSCHAUBILD, BESCHREIBUNG
 ---------------------------------
-- Jedes Video beginnt mit dem Wolffiles-Intro (9 Sekunden). Abschalten:
+- Jedes Video beginnt mit dem Wolffiles-Intro (10 Sekunden, eigener Ton). Abschalten:
   in einstellungen.toml  intro = false.  Eigenes Intro: Datei
   vorlage\intro.mp4  anlegen.
 - Das Vorschaubild entsteht aus der Photoshop-Vorlage (eingebaut). Eigene

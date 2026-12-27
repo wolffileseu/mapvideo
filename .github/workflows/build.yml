@@ -37,6 +37,7 @@ jobs:
           New-Item -ItemType Directory -Force paket | Out-Null
           Copy-Item dist/WolffilesMapVideo.exe paket/
           Copy-Item ANLEITUNG.txt paket/
+          Copy-Item GUIDE.txt paket/
           New-Item -ItemType Directory -Force paket/input, paket/musik | Out-Null
           Compress-Archive -Path paket/* -DestinationPath WolffilesMapVideo-windows.zip
       - uses: actions/upload-artifact@v4
@@ -72,7 +73,7 @@ jobs:
       - name: Paket zusammenstellen
         run: |
           mkdir -p paket/WolffilesMapVideo/input paket/WolffilesMapVideo/musik
-          cp dist/WolffilesMapVideo ANLEITUNG.txt paket/WolffilesMapVideo/
+          cp dist/WolffilesMapVideo ANLEITUNG.txt GUIDE.txt paket/WolffilesMapVideo/
           tar -C paket -czf WolffilesMapVideo-linux.tar.gz WolffilesMapVideo
       - uses: actions/upload-artifact@v4
         with:

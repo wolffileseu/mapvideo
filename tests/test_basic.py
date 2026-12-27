@@ -89,3 +89,25 @@ class ThumbnailTextTest(unittest.TestCase):
             PsdTemplate(ASSETS / "thumbnail_vorlage.psd").render(Image.new("RGB", (1920, 1080), (40, 60, 90)),
                                                                  "SUPPLY", "DEPOT", "by X", "Enemy Territory Map", out)
             self.assertEqual(Image.open(out).size, (1280, 720))
+
+
+class LanguageTest(unittest.TestCase):
+    def test_english_output_and_config(self):
+        import tomllib
+        from mapvideo import i18n
+        from mapvideo.main import default_config, DEFAULT_CONFIG
+        i18n.set_lang("en")
+        try:
+            self.assertEqual(i18n.tr("   Gerendert in 123 s"), "   Rendered in 123 s")
+            self.assertEqual(i18n.tr("   Aufnahme läuft (4.0 Min.) …"), "   Recording (4.0 min) …")
+            self.assertEqual(i18n.tr("   Video-Encoder: Prozessor (x264)"), "   Video encoder: CPU (x264)")
+            self.assertEqual(i18n.tr("FEHLER bei a.zip: Keine Demo aufgenommen (Log: record.log)"),
+                             "ERROR with a.zip: No demo recorded (log: record.log)")
+        finally:
+            i18n.set_lang("de")
+        self.assertEqual(i18n.tr("   Gerendert in 1 s"), "   Gerendert in 1 s")
+        en = tomllib.loads(default_config("en"))
+        de = tomllib.loads(DEFAULT_CONFIG)
+        self.assertEqual(en["allgemein"]["sprache"], "en")
+        self.assertEqual({k: sorted(v) for k, v in en.items()}, {k: sorted(v) for k, v in de.items()})
+        self.assertNotIn("Kamerafahrten", default_config("en"))

@@ -10,6 +10,9 @@ from pathlib import Path
 SCOPES = ["https://www.googleapis.com/auth/youtube.upload", "https://www.googleapis.com/auth/youtube"]
 
 
+from .i18n import tr
+
+
 class YouTubeError(RuntimeError):
     pass
 
@@ -36,8 +39,8 @@ def _service(base: Path):
                 raise YouTubeError(f"client_secret.json fehlt in {base} – siehe ANLEITUNG.txt, Abschnitt YouTube")
             flow = InstalledAppFlow.from_client_secrets_file(str(secret), SCOPES)
             creds = flow.run_local_server(port=0, prompt="consent",
-                                          authorization_prompt_message="Browser öffnet sich zur YouTube-Anmeldung …",
-                                          success_message="Fertig – du kannst dieses Fenster schließen.")
+                                          authorization_prompt_message=tr("Browser öffnet sich zur YouTube-Anmeldung …"),
+                                          success_message=tr("Fertig – du kannst dieses Fenster schließen."))
         token.write_text(creds.to_json(), encoding="utf-8")
     return build("youtube", "v3", credentials=creds, cache_discovery=False)
 
