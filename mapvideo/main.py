@@ -166,6 +166,10 @@ def process(src: Path, base: Path, cfg: dict, log) -> list[Path]:
             g = Game(game_dir, home, w, h, fps, xvfb=not IS_WIN and not _has_display(), ffmpeg_dir=ffdir, log=log)
             log(f"   Aufnahme läuft ({demo_seconds / (1 if bots else 4) / 60:.1f} Min.) …")
             g.record(info.mapname, demo_seconds, bots, timescale=1.0 if bots else 4.0)
+            gpu = g.renderer()
+            if gpu:
+                soft = any(x in gpu.lower() for x in ("llvmpipe", "softpipe", "software", "gdi generic"))
+                log(f"   Grafik: {gpu}" + (" – ohne Grafikkarte (Software), Rendern dauert länger" if soft else ""))
             log("   Rendern …")
             t = time.time()
             raw = g.render("mapvideo", cam, after, f"raw_{info.mapname}", sound=IS_WIN or _has_display(),

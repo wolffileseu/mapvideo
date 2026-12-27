@@ -107,6 +107,16 @@ class Game:
             time.sleep(1)
         raise GameError("Map lädt nicht (Zeitüberschreitung)")
 
+    def renderer(self) -> str | None:
+        """Grafikchip laut Spiel-Log (GL_RENDERER), z. B. "Intel(R) UHD Graphics 630" oder "llvmpipe"."""
+        import re
+        try:
+            text = (self.home / "record.log").read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            return None
+        m = re.search(r"GL_RENDERER:\s*(.+)", re.sub(r"\x1b\[[0-9;]*m", "", text))
+        return m.group(1).strip() if m else None
+
     # ----------------------------------------------------------- Aufnahme
     def record(self, mapname: str, seconds: float, bots: int, timescale: float = 1.0,
                follow_every: float = 15.0, demo: str = "mapvideo") -> Path:
