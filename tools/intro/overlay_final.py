@@ -17,21 +17,21 @@ def txt(text, size, y, t0, t1, font=FB, color="white", pop=True, spacing=0):
 
 
 parts = [
-    txt("OVER 7,500 FILES", 0.085, 0.66, 3.5, 5.0),
-    txt("OVER 4,500 MAPS", 0.085, 0.77, 3.75, 5.0, color=G),
-    txt("THE COMMUNITY FOR", 0.042, 0.62, 5.0, 6.5, font=FR, color=G, pop=False),
-    txt("WOLFENSTEIN: ENEMY TERRITORY", 0.085, 0.71, 5.05, 6.5),
-    txt("RETURN TO CASTLE WOLFENSTEIN  &  MORE", 0.05, 0.80, 5.25, 6.5, font=FR),
-    txt("FILE ARCHIVE", 0.068, 0.63, 6.5, 7.75), txt("SERVER TRACKER", 0.068, 0.70, 6.75, 7.75, color=G),
-    txt("SERVER BROWSER", 0.068, 0.77, 7.0, 7.75), txt("WAYBACK ARCHIVE", 0.068, 0.84, 7.25, 7.75, color=G),
-    txt("YOUR FILES RESOURCE", 0.055, 0.72, 7.75, 9.0, font=FR, pop=False),
+    txt("OVER 7,500 FILES", 0.085, 0.66, 2.6, 4.4),
+    txt("OVER 4,500 MAPS", 0.085, 0.77, 3.68, 4.4, color=G),
+    txt("THE COMMUNITY FOR", 0.042, 0.62, 4.45, 6.0, font=FR, color=G, pop=False),
+    txt("WOLFENSTEIN: ENEMY TERRITORY", 0.085, 0.71, 4.48, 6.0),
+    txt("RETURN TO CASTLE WOLFENSTEIN  &  MORE", 0.05, 0.80, 5.42, 6.0, font=FR),
+    txt("FILE ARCHIVE", 0.068, 0.63, 6.16, 8.3), txt("SERVER TRACKER", 0.068, 0.70, 6.57, 8.3, color=G),
+    txt("SERVER BROWSER", 0.068, 0.77, 7.43, 8.3), txt("WAYBACK ARCHIVE", 0.068, 0.84, 7.76, 8.3, color=G),
+    txt("YOUR FILES RESOURCE", 0.06, 0.72, 8.4, 10.3, font=FR, pop=False),
 ]
 BH = int(H * 0.12)
-k = "max(0,min(1,(3.0-t)/0.35))"
+k = "max(0,min(1,(2.16-t)/0.3))"
 fc = (f"[0:v]vignette=PI/5[base];color=black:s={W}x{BH}:r=60[bt];color=black:s={W}x{BH}:r=60[bb];"
       f"[base][bt]overlay=x=0:y='-{BH}*(1-{k})':eval=frame:shortest=1[b1];"
       f"[b1][bb]overlay=x=0:y='{H}-{BH}*{k}':eval=frame:shortest=1,"
-      + ",".join(parts) + ",fade=t=in:st=0:d=0.5,fade=t=out:st=8.55:d=0.45,format=yuv420p[v]")
-subprocess.run([FF, "-v", "error", "-y", "-i", "raw.mp4", "-i", "beat.wav",
-                "-filter_complex", fc, "-map", "[v]", "-map", "1:a", "-af", "loudnorm=I=-14:TP=-1.5:LRA=11", "-ar", "48000", "-t", "9", "-c:v", "libx264", "-preset", "slow", "-crf", "14",
+      + ",".join(parts) + ",fade=t=in:st=0:d=0.5,fade=t=out:st=9.8:d=0.48,format=yuv420p[v]")
+subprocess.run([FF, "-v", "error", "-y", "-i", "retimed.mp4", "-i", "suno.mp3",
+                "-filter_complex", fc, "-map", "[v]", "-map", "1:a", "-af", "loudnorm=I=-14:TP=-1.5:LRA=11,afade=t=out:st=9.9:d=0.38", "-ar", "48000", "-t", "10.28", "-c:v", "libx264", "-preset", "slow", "-crf", "14",
                 "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", "intro.mp4"], check=True)
