@@ -146,6 +146,8 @@ def process(src: Path, base: Path, cfg: dict, log) -> list[Path]:
             link_short = wf.short_url if wf else "wolffiles.eu"
             bsp = Bsp.parse(info.bsp)
             has_nav = find_nav(game_dir, info.mapname)
+            if not has_nav and wolffiles.fetch_waypoints(info.mapname, game_dir / "legacy" / "omni-bot" / "et" / "nav", log):
+                has_nav = find_nav(game_dir, info.mapname)
             bots = int(cfg["bots"]["anzahl"]) if has_nav else 0
             log("   Wegpunkte gefunden – Bots spielen mit" if has_nav
                 else "   Keine Wegpunkte – statt Bot-Gameplay gibt es Detailaufnahmen")

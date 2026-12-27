@@ -91,3 +91,32 @@ def download(f: WfFile, dest_dir: Path, log=print) -> Path:
     tmp.replace(dest)
     log(f"   Von Wolffiles geladen: {f.title} ({name})")
     return dest
+
+
+def fetch_waypoints(mapname: str, nav_dir: Path, log=print) -> bool:
+    """Omni-Bot-Wegpunkte für die Map von Wolffiles holen (Server packt auch RAR/7z aus)."""
+    import io
+    import zipfile
+
+    try:
+        res = _get("/bots/" + urllib.parse.quote(mapname.lower()))["results"]
+    except Exception:  # noqa: BLE001
+        return False
+    if not res:
+        return False
+    best = res[0]
+    try:
+        req = urllib.request.Request(best["download_url"], headers={"User-Agent": UA["User-Agent"]})
+        with urllib.request.urlopen(req, timeout=120) as r:
+            data = r.read()
+        nav_dir.mkdir(parents=True, exist_ok=True)
+        with zipfile.ZipFile(io.BytesIO(data)) as z:
+            for n in z.namelist():
+                base = Path(n).name
+                if base.lower().endswith((".way", ".gm")):
+                    (nav_dir / base.lower()).write_bytes(z.read(n))
+    except Exception as e:  # noqa: BLE001
+        log(f"   Wegpunkte von Wolffiles nicht ladbar: {e}")
+        return False
+    log(f"   Bot-Wegpunkte von Wolffiles: {best['title']} ({best['url']})")
+    return True
