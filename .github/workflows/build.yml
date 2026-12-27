@@ -48,3 +48,38 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release upload ${{ github.event.release.tag_name }} WolffilesMapVideo-windows.zip --clobber
+
+  linux:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Abhängigkeiten
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pyinstaller
+      - name: Selbsttest
+        run: python -m unittest discover -s tests -v
+      - name: Programm bauen
+        run: >
+          pyinstaller --onefile --console --name WolffilesMapVideo
+          --add-data "mapvideo/assets:mapvideo/assets"
+          --collect-data googleapiclient
+          --hidden-import google_auth_oauthlib.flow
+          entry.py
+      - name: Paket zusammenstellen
+        run: |
+          mkdir -p paket/WolffilesMapVideo/input paket/WolffilesMapVideo/musik
+          cp dist/WolffilesMapVideo ANLEITUNG.txt paket/WolffilesMapVideo/
+          tar -C paket -czf WolffilesMapVideo-linux.tar.gz WolffilesMapVideo
+      - uses: actions/upload-artifact@v4
+        with:
+          name: WolffilesMapVideo-linux
+          path: WolffilesMapVideo-linux.tar.gz
+      - name: An Release anhängen
+        if: github.event_name == 'release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload ${{ github.event.release.tag_name }} WolffilesMapVideo-linux.tar.gz --clobber

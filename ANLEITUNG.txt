@@ -104,6 +104,16 @@ Wichtig zu YouTube:
   - Upload ausschalten: in einstellungen.toml  hochladen = false
 
 
+LINUX
+-----
+WolffilesMapVideo-linux.tar.gz entpacken und im Ordner ./WolffilesMapVideo
+starten (64-Bit, z. B. Ubuntu/Debian/Mint/Fedora). Es lädt die Linux-Version
+von ET: Legacy und ffmpeg selbst. Gebraucht wird ein Grafiktreiber mit OpenGL.
+Ohne Bildschirm (Server/Hintergrund): Paket „xvfb“ installieren und mit
+  MAPVIDEO_XVFB=1 ./WolffilesMapVideo
+starten – dann rendert es unsichtbar (ohne Grafikkarte deutlich langsamer).
+
+
 PROBLEME
 --------
   - Ausführliches Protokoll: daten\mapvideo.log, daten\home\record.log,
