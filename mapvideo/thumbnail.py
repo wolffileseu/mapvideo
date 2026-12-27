@@ -10,7 +10,10 @@ weil Photoshop-Effekte nicht außerhalb von Photoshop berechnet werden können.
 """
 from __future__ import annotations
 
+import logging
 import os
+
+logging.getLogger("psd_tools").setLevel(logging.ERROR)   # „Unknown key: TlpD“ nicht anzeigen
 import platform
 import re
 from dataclasses import dataclass

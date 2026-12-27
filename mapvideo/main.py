@@ -148,6 +148,10 @@ def process(src: Path, base: Path, cfg: dict, log) -> list[Path]:
     ffdir = ensure_ffmpeg(base / "daten" / "ffmpeg", base / "daten" / "downloads", log)
     ensure_game(game_dir, base / "daten" / "downloads", log)
     clean_game(game_dir, home)
+    from .game import prefer_dgpu
+    prefer_dgpu(game_dir / "etl.exe")
+    for ff in ffdir.glob("ffmpeg*"):
+        prefer_dgpu(ff)
     v = cfg["video"]
     w, h, fps = int(v["breite"]), int(v["hoehe"]), int(v["fps"])
     fly, play = float(v["ueberflug_sekunden"]), float(v["gameplay_sekunden"])

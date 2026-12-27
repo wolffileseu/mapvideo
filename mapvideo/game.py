@@ -11,6 +11,20 @@ from pathlib import Path
 IS_WIN = platform.system() == "Windows"
 
 
+def prefer_dgpu(exe: Path) -> bool:
+    """Windows: Programm auf „Hohe Leistung“ (dedizierte Grafikkarte) stellen – derselbe Eintrag,
+    den Einstellungen → System → Anzeige → Grafik schreibt. Auf Laptops sonst oft die iGPU."""
+    if not IS_WIN:
+        return False
+    try:
+        import winreg
+        with winreg.CreateKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\DirectX\UserGpuPreferences") as k:
+            winreg.SetValueEx(k, str(exe.resolve()), 0, winreg.REG_SZ, "GpuPreference=2;")
+        return True
+    except OSError:
+        return False
+
+
 class GameError(RuntimeError):
     pass
 
