@@ -157,7 +157,18 @@ class Game:
             demo_file = self.mod / "demos" / f"{demo}.dm_84"
             if demo_file.exists():
                 demo_file.unlink()
-            self.rcon(f"record {demo}")
+            # Erst aufnehmen, wenn der Spieler wirklich in der Map ist: "record" so lange wiederholen,
+            # bis die Demo-Datei entsteht (beim ersten Start lädt ET:Legacy Shader/Texturen länger).
+            t_rec = time.time()
+            while True:
+                self.rcon(f"record {demo}")
+                time.sleep(3)
+                if demo_file.exists():
+                    break
+                if proc.poll() is not None:
+                    raise GameError("ET:Legacy wurde vor der Aufnahme beendet (Log: record.log)")
+                if time.time() - t_rec > 180:
+                    raise GameError("Aufnahme startet nicht – Spieler kommt nicht in die Map (Log: record.log)")
             if bots:
                 self.rcon("follownext")
             start = time.time()
