@@ -16,13 +16,14 @@ import time
 import tomllib
 import traceback
 import zipfile
+import zlib
 from pathlib import Path
 
 from . import __version__
 from .bsp import Bsp
 from .camera import Planner
 from .game import Game, GameError
-from .pk3 import MapInfo, read_map
+from .pk3 import read_map
 from .setup import clean_game, ensure_ffmpeg, ensure_game
 from .video import Editor, Segment
 from . import wolffiles, encoder, scriptfix
@@ -210,6 +211,21 @@ def install_inputs(src: Path, game: Path, log) -> list[Path]:
     return pk3s
 
 
+def plan_shots(bsp: Bsp, fps: int, mapname: str, fly: float, play: float, has_nav: bool) -> tuple[list, list]:
+    """Kamerafahrten und – wenn keine Bots spielen – Detailaufnahmen."""
+    # gleichbleibend je Map: hash() ergäbe bei jedem Programmstart andere Fahrten
+    shots = Planner(bsp, fps, seed=zlib.crc32(mapname.encode()) & 0xFFFF).plan(fly)
+    if not shots:
+        raise RuntimeError("Keine freie Kameraposition gefunden – Map ungewöhnlich aufgebaut?")
+    return shots, [] if has_nav else Planner(bsp, fps, seed=7).plan(play, shot_len=7, close=True)
+
+
+def empty_script(mapname: str, game: Path) -> None:
+    """Leeres Map-Script neben die pk3s legen: Die Map lädt dann ohne Missionsziele, Türen und Bots gehen."""
+    (game / "etmain" / "maps").mkdir(parents=True, exist_ok=True)
+    (game / "etmain" / "maps" / f"{mapname}.script").write_text("game_manager\n{\n\tspawn\n\t{\n\t}\n}\n", encoding="latin-1")
+
+
 def fix_script(pk3: Path, mapname: str, game: Path, log) -> bool:
     """Fehlerhaftes Map-Script repariert neben die pk3s legen (lose Dateien gehen im Spiel vor)."""
     try:
@@ -241,165 +257,178 @@ def process(src: Path, base: Path, cfg: dict, log) -> list[Path]:
     out_dir = base / "fertig"
     results = []
 
-    for pk3 in install_inputs(src, game_dir, log):
-        for info in read_map(pk3):
-            log(f"Map {info.mapname} – „{info.title}“" + (f" von {info.author}" if info.author else ""))
-            wf = wolffiles.by_map(info.mapname)
-            log(f"   Wolffiles: {wf.url}" if wf else "   Auf Wolffiles nicht gefunden – Link auf die Startseite")
-            link = wf.url if wf else "https://wolffiles.eu"
-            link_short = wf.short_url if wf else "wolffiles.eu"
-            bsp = Bsp.parse(info.bsp)
+    pk3s = install_inputs(src, game_dir, log)
+    infos = [(pk3, info) for pk3 in pk3s for info in read_map(pk3)]
+    if not infos:
+        raise RuntimeError("In der Datei ist keine Map (.bsp) – vielleicht nur ein Zusatz zu einer Map")
+    for pk3, info in infos:
+        log(f"Map {info.mapname} – „{info.title}“" + (f" von {info.author}" if info.author else ""))
+        wf = wolffiles.by_map(info.mapname)
+        log(f"   Wolffiles: {wf.url}" if wf else "   Auf Wolffiles nicht gefunden – Link auf die Startseite")
+        link = wf.url if wf else "https://wolffiles.eu"
+        link_short = wf.short_url if wf else "wolffiles.eu"
+        bsp = Bsp.parse(info.bsp)
+        has_nav = find_nav(game_dir, info.mapname)
+        if not has_nav and wolffiles.fetch_waypoints(info.mapname, game_dir / "legacy" / "omni-bot" / "et" / "nav", log):
             has_nav = find_nav(game_dir, info.mapname)
-            if not has_nav and wolffiles.fetch_waypoints(info.mapname, game_dir / "legacy" / "omni-bot" / "et" / "nav", log):
-                has_nav = find_nav(game_dir, info.mapname)
-            bots = int(cfg["bots"]["anzahl"]) if has_nav else 0
-            log("   Wegpunkte gefunden – Bots spielen mit" if has_nav
-                else "   Keine Wegpunkte – statt Bot-Gameplay gibt es Detailaufnahmen")
+        bots = int(cfg["bots"]["anzahl"]) if has_nav else 0
+        log("   Wegpunkte gefunden – Bots spielen mit" if has_nav
+            else "   Keine Wegpunkte – statt Bot-Gameplay gibt es Detailaufnahmen")
 
-            music_files = [p for p in (base / "musik").glob("*") if p.suffix.lower() in (".mp3", ".ogg", ".wav", ".m4a", ".flac")]
-            music = random.choice(music_files) if music_files else None
-            fly, play = fly0, play0
-            if music:
-                log(f"   Musik: {music.name}")
-                if cfg["musik"].get("laenge_nach_musik", True):
-                    try:
-                        m_len = Editor.duration(ffdir / ("ffprobe.exe" if IS_WIN else "ffprobe"), music)
-                    except Exception:  # noqa: BLE001 – Länge unbekannt: feste Längen
-                        m_len = 0.0
-                    if m_len > 0:
-                        body = min(900.0, max(60.0, m_len - float(v["abspann_sekunden"])))
-                        fly = round(body * fly0 / (fly0 + play0), 1)
-                        play = round(body - fly, 1)
-                        log(f"   Länge nach Musik: {m_len / 60:.1f} Min. → Überflug {fly:.0f} s + Gameplay {play:.0f} s")
+        music_files = [p for p in (base / "musik").glob("*") if p.suffix.lower() in (".mp3", ".ogg", ".wav", ".m4a", ".flac")]
+        music = random.choice(music_files) if music_files else None
+        fly, play = fly0, play0
+        if music:
+            log(f"   Musik: {music.name}")
+            if cfg["musik"].get("laenge_nach_musik", True):
+                try:
+                    m_len = Editor.duration(ffdir / ("ffprobe.exe" if IS_WIN else "ffprobe"), music)
+                except Exception:  # noqa: BLE001 – Länge unbekannt: feste Längen
+                    m_len = 0.0
+                if m_len > 0:
+                    body = min(900.0, max(60.0, m_len - float(v["abspann_sekunden"])))
+                    fly = round(body * fly0 / (fly0 + play0), 1)
+                    play = round(body - fly, 1)
+                    log(f"   Länge nach Musik: {m_len / 60:.1f} Min. → Überflug {fly:.0f} s + Gameplay {play:.0f} s")
 
-            planner = Planner(bsp, fps, seed=hash(info.mapname) & 0xFFFF)
-            shots = planner.plan(fly)
-            if not shots:
-                raise RuntimeError("Keine freie Kameraposition gefunden – Map ungewöhnlich aufgebaut?")
-            detail = [] if has_nav else Planner(bsp, fps, seed=7).plan(play, shot_len=7, close=True)
+        g = Game(game_dir, home, w, h, fps, xvfb=not IS_WIN and not _has_display(), ffmpeg_dir=ffdir, log=log)
+        # Jede Map soll ein Video bekommen: Klappt die Aufnahme nicht, wird es Stufe für Stufe einfacher versucht.
+        # Die Stufen sind nach dem geordnet, was dem Video am wenigsten fehlt.
+        error: GameError | None = None
+        for step in ("normal", "repariert", "ohne Script", "ohne Bots"):
+            if step == "repariert" and ("G_Script" not in str(error) or not fix_script(pk3, info.mapname, game_dir, log)):
+                # Nur wenn das Spiel wirklich am Script scheitert: Manche Scripts sind ebenso schief und laufen
+                # trotzdem (v2base) – die sollen so gespielt werden, wie ihr Autor sie getestet hat.
+                continue
+            if step == "ohne Script":
+                log("   Neuer Versuch ohne das Script der Map (ohne Missionsziele)")
+                empty_script(info.mapname, game_dir)
+            if step == "ohne Bots":
+                if not has_nav:
+                    continue        # die Stufe davor war schon ohne Bots
+                log("   Neuer Versuch ohne Bots – stattdessen Detailaufnahmen")
+                has_nav, bots = False, 0
+            shots, detail = plan_shots(bsp, fps, info.mapname, fly, play, has_nav)
             log(f"   {len(shots)} Kamerafahrten" + (f" + {len(detail)} Detailaufnahmen" if detail else ""))
-
             cam = [f for s in shots + detail for f in s.frames]
             after = int(play * fps) if has_nav else 0
             demo_seconds = len(cam) / fps + after / fps + 5
-
-            g = Game(game_dir, home, w, h, fps, xvfb=not IS_WIN and not _has_display(), ffmpeg_dir=ffdir, log=log)
             log(f"   Aufnahme läuft ({demo_seconds / (1 if bots else 4) / 60:.1f} Min.) …")
-            speed = 1.0 if bots else 4.0
             try:
-                g.record(info.mapname, demo_seconds, bots, timescale=speed)
+                g.record(info.mapname, demo_seconds, bots, timescale=1.0 if bots else 4.0)
+                error = None
+                break
             except GameError as e:
-                # Nur wenn das Spiel wirklich am Script scheitert: Manche Scripts sind ebenso schief und laufen trotzdem
-                # (v2base) – die sollen so gespielt werden, wie ihr Autor sie getestet hat.
-                if "G_Script" not in str(e) or not fix_script(pk3, info.mapname, game_dir, log):
-                    raise
-                g.record(info.mapname, demo_seconds, bots, timescale=speed)
-            gpu = g.renderer()
-            if gpu:
-                soft = any(x in gpu.lower() for x in ("llvmpipe", "softpipe", "software", "gdi generic"))
-                log(f"   Grafik: {gpu}" + (" – ohne Grafikkarte (Software), Rendern dauert länger" if soft else ""))
-            intro_file = find_intro(base) if v.get("intro", True) else None
-            intro_s = Editor.duration(ffdir / ("ffprobe.exe" if IS_WIN else "ffprobe"), intro_file) if intro_file else 0.0
-            ffmpeg_bin = ffdir / ("ffmpeg.exe" if IS_WIN else "ffmpeg")
-            enc = encoder.detect(ffmpeg_bin, str(v.get("encoder", "auto")), log)
-            log("   Rendern …")
-            t = time.time()
+                error = e
+                log(f"   Aufnahme fehlgeschlagen: {e}")
+        if error:
+            raise error
+        gpu = g.renderer()
+        if gpu:
+            soft = any(x in gpu.lower() for x in ("llvmpipe", "softpipe", "software", "gdi generic"))
+            log(f"   Grafik: {gpu}" + (" – ohne Grafikkarte (Software), Rendern dauert länger" if soft else ""))
+        intro_file = find_intro(base) if v.get("intro", True) else None
+        intro_s = Editor.duration(ffdir / ("ffprobe.exe" if IS_WIN else "ffprobe"), intro_file) if intro_file else 0.0
+        ffmpeg_bin = ffdir / ("ffmpeg.exe" if IS_WIN else "ffmpeg")
+        enc = encoder.detect(ffmpeg_bin, str(v.get("encoder", "auto")), log)
+        log("   Rendern …")
+        t = time.time()
+        raw = g.render("mapvideo", cam, after, f"raw_{info.mapname}", sound=IS_WIN or _has_display(),
+                       vcodec=encoder.intermediate(enc))
+        if enc != "libx264" and not _video_ok(ffdir, raw):
+            # Grafikkarten-Encoder hat beim echten Video versagt (Test bestanden, Video kaputt) → Prozessor
+            hint = _ffmpeg_log_tail(raw)
+            log(f"   {enc} hat kein gültiges Video erzeugt{': ' + hint if hint else ''} – neuer Versuch mit Prozessor (x264)")
+            encoder.mark_broken(ffmpeg_bin, enc)
+            enc = "libx264"
             raw = g.render("mapvideo", cam, after, f"raw_{info.mapname}", sound=IS_WIN or _has_display(),
                            vcodec=encoder.intermediate(enc))
-            if enc != "libx264" and not _video_ok(ffdir, raw):
-                # Grafikkarten-Encoder hat beim echten Video versagt (Test bestanden, Video kaputt) → Prozessor
-                hint = _ffmpeg_log_tail(raw)
-                log(f"   {enc} hat kein gültiges Video erzeugt{': ' + hint if hint else ''} – neuer Versuch mit Prozessor (x264)")
-                encoder.mark_broken(ffmpeg_bin, enc)
-                enc = "libx264"
-                raw = g.render("mapvideo", cam, after, f"raw_{info.mapname}", sound=IS_WIN or _has_display(),
-                               vcodec=encoder.intermediate(enc))
-            log(f"   Gerendert in {time.time() - t:.0f} s")
+        log(f"   Gerendert in {time.time() - t:.0f} s")
 
-            segs, f0 = [], 0
-            for s in shots + detail:
-                segs.append(Segment(f0, f0 + len(s.frames), s.label, "shot"))
-                f0 += len(s.frames)
-            if after:
-                segs.append(Segment(f0, f0 + after, None, "gameplay"))
+        segs, f0 = [], 0
+        for s in shots + detail:
+            segs.append(Segment(f0, f0 + len(s.frames), s.label, "shot"))
+            f0 += len(s.frames)
+        if after:
+            segs.append(Segment(f0, f0 + after, None, "gameplay"))
 
-            ed = Editor(ffdir / ("ffmpeg.exe" if IS_WIN else "ffmpeg"), ffdir / ("ffprobe.exe" if IS_WIN else "ffprobe"), w, h, fps, log)
-            final = out_dir / f"{info.mapname}.mp4"
-            log("   Schnitt, Titel, Abspann …")
-            t = time.time()
-            tries = encoder.finals(ffmpeg_bin, enc, int(v["qualitaet"]), str(v.get("format", "auto")), w, h, log)
-            for n, (name, vcodec) in enumerate(tries):
-                try:
-                    ed.build(raw, segs, info.title, info.author, info.mapname, final,
-                             music=music,
-                             music_volume=float(cfg["musik"]["lautstaerke"]),
-                             game_sound=bool(cfg["musik"].get("spielsound", False)) or not music,
-                             outro_seconds=float(v["abspann_sekunden"]), vcodec=vcodec,
-                             gameplay_label="Bot Gameplay", link=link_short, intro=intro_file)
-                    if not _video_ok(ffdir, final):
-                        raise RuntimeError(f"{name}: Video nicht lesbar")
-                    break
-                except RuntimeError as e:
-                    # Die Aufnahme ist da und kostet viele Minuten – ein Encoder, der erst beim echten Video
-                    # versagt, darf sie nicht wertlos machen: mit dem nächsten weiter.
-                    if n + 1 == len(tries):
-                        raise
-                    encoder.mark_broken(ffmpeg_bin, name)
-                    reason = (str(e).strip().splitlines() or [""])[-1][:200]
-                    log(f"   {name} hat beim Schnitt versagt: {reason} – neuer Versuch mit {tries[n + 1][0]}")
-            best = max(shots, key=lambda s: len(s.frames) if s.kind == "orbit" else 0)
-            shot_png = out_dir / f"{info.mapname}_bild.png"
-            ed.frame(raw, sum(len(s.frames) for s in shots[:shots.index(best)]) + len(best.frames) // 2, shot_png)
-            raw.unlink(missing_ok=True)
-            log(f"   Fertig: {final} (Schnitt {time.time() - t:.0f} s, {final.stat().st_size / 1e6:.0f} MB)")
+        ed = Editor(ffdir / ("ffmpeg.exe" if IS_WIN else "ffmpeg"), ffdir / ("ffprobe.exe" if IS_WIN else "ffprobe"), w, h, fps, log)
+        final = out_dir / f"{info.mapname}.mp4"
+        log("   Schnitt, Titel, Abspann …")
+        t = time.time()
+        tries = encoder.finals(ffmpeg_bin, enc, int(v["qualitaet"]), str(v.get("format", "auto")), w, h, log)
+        for n, (name, vcodec) in enumerate(tries):
+            try:
+                ed.build(raw, segs, info.title, info.author, info.mapname, final,
+                         music=music,
+                         music_volume=float(cfg["musik"]["lautstaerke"]),
+                         game_sound=bool(cfg["musik"].get("spielsound", False)) or not music,
+                         outro_seconds=float(v["abspann_sekunden"]), vcodec=vcodec,
+                         gameplay_label="Bot Gameplay", link=link_short, intro=intro_file)
+                if not _video_ok(ffdir, final):
+                    raise RuntimeError(f"{name}: Video nicht lesbar")
+                break
+            except RuntimeError as e:
+                # Die Aufnahme ist da und kostet viele Minuten – ein Encoder, der erst beim echten Video
+                # versagt, darf sie nicht wertlos machen: mit dem nächsten weiter.
+                if n + 1 == len(tries):
+                    raise
+                encoder.mark_broken(ffmpeg_bin, name)
+                reason = (str(e).strip().splitlines() or [""])[-1][:200]
+                log(f"   {name} hat beim Schnitt versagt: {reason} – neuer Versuch mit {tries[n + 1][0]}")
+        best = max(shots, key=lambda s: len(s.frames) if s.kind == "orbit" else 0)
+        shot_png = out_dir / f"{info.mapname}_bild.png"
+        ed.frame(raw, sum(len(s.frames) for s in shots[:shots.index(best)]) + len(best.frames) // 2, shot_png)
+        raw.unlink(missing_ok=True)
+        log(f"   Fertig: {final} (Schnitt {time.time() - t:.0f} s, {final.stat().st_size / 1e6:.0f} MB)")
 
-            yt = cfg["youtube"]
-            game_name = wolffiles.GAME_NAMES.get(wf.game if wf and wf.game else "ET", "Wolfenstein: Enemy Territory")
-            bots_url = wolffiles.bots_page(info.mapname) if after else None
-            tags = list(dict.fromkeys(list(yt["tags"]) + [info.mapname, info.title]))
-            fields = {"titel": info.title, "mapname": info.mapname, "spiel": game_name,
-                      "autor": info.author or (wf.author if wf else None) or "???",
-                      "briefing": info.briefing or f"{info.title} – a map for {game_name}.",
-                      "wolffiles_link": link,
-                      "bots_zeile": f"\n🤖 Download bot files (Omni-Bot waypoints): {bots_url}" if bots_url else "",
-                      "hashtags": " ".join(dict.fromkeys(
-                          "#" + "".join(ch for w in t.split() for ch in (w if any(c.isupper() for c in w) else w.capitalize())
-                                        if ch.isalnum()) for t in tags)),
-                      "kapitel": chapters(intro_s, sum(len(s.frames) for s in shots) / fps,
-                                          (after or sum(len(s.frames) for s in detail)) / fps, bool(after),
-                                          float(v["abspann_sekunden"])),
-                      # alte Platzhalter
-                      "autor_zeile": f"\nby {info.author}" if info.author else ""}
-            title = yt["titel"].format(**fields)
-            desc = yt["beschreibung"].format(**fields)
-            thumb_txt = list(split_title(info.title)) + [f"by {fields['autor']}" if fields["autor"] != "???" else f"{info.mapname}.pk3"]
-            banner = BANNERS.get(wf.game if wf and wf.game else "ET", "Map")
-            thumb = out_dir / f"{info.mapname}.jpg"
-            make_thumbnail(base, ed, shot_png, thumb, info.title, thumb_txt, banner, log)
-            meta = out_dir / f"{info.mapname}.txt"
-            write_meta(meta, title, tags, desc, thumb_txt)
-            if yt["hochladen"]:
-                if yt.get("vor_upload_pruefen", True):
-                    log(f"   Bitte prüfen: {meta.name} (Titel, Tags, Beschreibung) und {thumb.name} (Vorschaubild)")
-                    log("   in „fertig“ nach Wunsch ändern und speichern – dann hier Enter drücken (n + Enter = nicht hochladen).")
-                    answer = input(tr("   Hochladen? [Enter = ja / n = nein] ")).strip().lower()
-                    if answer.startswith("n"):
-                        log("   Nicht hochgeladen.")
-                        results.append(final)
-                        continue
-                    old_thumb = list(thumb_txt)
-                    title, tags, desc, thumb_txt = read_meta(meta, title, tags, desc, thumb_txt)
-                    if thumb_txt != old_thumb:
-                        make_thumbnail(base, ed, shot_png, thumb, info.title, thumb_txt, banner, log)
-                        log("   Vorschaubild mit neuen Texten erstellt")
-                from .youtube import upload
-                log("   Lade auf YouTube hoch …")
-                url = upload(base, final, title, desc, tags, privacy=yt["sichtbarkeit"], thumbnail=thumb,
-                             playlist=yt["playlist"] or None, log=log)
-                log(f"   YouTube: {url}")
-                with open(meta, "a", encoding="utf-8") as f:
-                    f.write(f"\nYouTube: {url}\n")
-            results.append(final)
+        yt = cfg["youtube"]
+        game_name = wolffiles.GAME_NAMES.get(wf.game if wf and wf.game else "ET", "Wolfenstein: Enemy Territory")
+        bots_url = wolffiles.bots_page(info.mapname) if after else None
+        tags = list(dict.fromkeys(list(yt["tags"]) + [info.mapname, info.title]))
+        fields = {"titel": info.title, "mapname": info.mapname, "spiel": game_name,
+                  "autor": info.author or (wf.author if wf else None) or "???",
+                  "briefing": info.briefing or f"{info.title} – a map for {game_name}.",
+                  "wolffiles_link": link,
+                  "bots_zeile": f"\n🤖 Download bot files (Omni-Bot waypoints): {bots_url}" if bots_url else "",
+                  "hashtags": " ".join(dict.fromkeys(
+                      "#" + "".join(ch for w in t.split() for ch in (w if any(c.isupper() for c in w) else w.capitalize())
+                                    if ch.isalnum()) for t in tags)),
+                  "kapitel": chapters(intro_s, sum(len(s.frames) for s in shots) / fps,
+                                      (after or sum(len(s.frames) for s in detail)) / fps, bool(after),
+                                      float(v["abspann_sekunden"])),
+                  # alte Platzhalter
+                  "autor_zeile": f"\nby {info.author}" if info.author else ""}
+        title = yt["titel"].format(**fields)
+        desc = yt["beschreibung"].format(**fields)
+        thumb_txt = list(split_title(info.title)) + [f"by {fields['autor']}" if fields["autor"] != "???" else f"{info.mapname}.pk3"]
+        banner = BANNERS.get(wf.game if wf and wf.game else "ET", "Map")
+        thumb = out_dir / f"{info.mapname}.jpg"
+        make_thumbnail(base, ed, shot_png, thumb, info.title, thumb_txt, banner, log)
+        meta = out_dir / f"{info.mapname}.txt"
+        write_meta(meta, title, tags, desc, thumb_txt)
+        if yt["hochladen"]:
+            if yt.get("vor_upload_pruefen", True):
+                log(f"   Bitte prüfen: {meta.name} (Titel, Tags, Beschreibung) und {thumb.name} (Vorschaubild)")
+                log("   in „fertig“ nach Wunsch ändern und speichern – dann hier Enter drücken (n + Enter = nicht hochladen).")
+                answer = input(tr("   Hochladen? [Enter = ja / n = nein] ")).strip().lower()
+                if answer.startswith("n"):
+                    log("   Nicht hochgeladen.")
+                    results.append(final)
+                    continue
+                old_thumb = list(thumb_txt)
+                title, tags, desc, thumb_txt = read_meta(meta, title, tags, desc, thumb_txt)
+                if thumb_txt != old_thumb:
+                    make_thumbnail(base, ed, shot_png, thumb, info.title, thumb_txt, banner, log)
+                    log("   Vorschaubild mit neuen Texten erstellt")
+            from .youtube import upload
+            log("   Lade auf YouTube hoch …")
+            url = upload(base, final, title, desc, tags, privacy=yt["sichtbarkeit"], thumbnail=thumb,
+                         playlist=yt["playlist"] or None, log=log)
+            log(f"   YouTube: {url}")
+            with open(meta, "a", encoding="utf-8") as f:
+                f.write(f"\nYouTube: {url}\n")
+        results.append(final)
         pk3.unlink(missing_ok=True)  # Installation wieder sauber
     return results
 

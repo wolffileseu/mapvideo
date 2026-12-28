@@ -147,9 +147,12 @@ class Game:
             pass
 
     def _reason(self) -> str:
-        """Fehlermeldung des Spiels, z. B. ein Fehler im Map-Script."""
-        bad = [l.strip().lstrip("0123456789 ") for l in self._console().splitlines() if "ERROR:" in l or "Server crashed" in l]
-        return ": " + bad[0][:250] if bad else ""
+        """Warum der Server die Map abgebrochen hat, z. B. ein Fehler im Map-Script.
+        Nur diese eine Meldung zählt: "ERROR: …" schreibt das Spiel auch bei Kleinigkeiten (fehlender Ton, Tippfehler
+        in der objdata), und die Map läuft trotzdem (nkcomplex_b3, quickie)."""
+        import re
+        m = re.search(r"Server (?:fatal )?crashed: ([^\n]+)", self._console())
+        return ": " + m.group(1).strip(" -")[:250] if m else ""
 
     def _wait_up(self, proc: subprocess.Popen, timeout: float = 240) -> None:
         t = time.time()

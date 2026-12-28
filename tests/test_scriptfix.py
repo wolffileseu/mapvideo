@@ -74,8 +74,11 @@ class GameLogTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             g = Game(Path(d), Path(d) / "home")
             self.assertEqual(g._reason(), "")
-            (g.mod / "etconsole.log").write_text("   150 ^1ERROR: ^7G_Script_ScriptParse(), Error (line 252): x\n", encoding="utf-8")
-            self.assertEqual(g._reason(), ": ERROR: G_Script_ScriptParse(), Error (line 252): x")
+            # harmlose Meldungen sind kein Abbruch (nkcomplex_b3 lief in 1.5.1 deswegen nicht)
+            (g.mod / "etconsole.log").write_text("  0 ^1ERROR: file maps/a.objdata, line 9: newline inside string\n", encoding="utf-8")
+            self.assertEqual(g._reason(), "")
+            (g.mod / "etconsole.log").write_text("  0 ----- Server Shutdown (Server crashed: G_Script_ScriptParse(), Error (line 252): x\n", encoding="utf-8")
+            self.assertEqual(g._reason(), ": G_Script_ScriptParse(), Error (line 252): x")
             (g.home / "record.log").write_text("")
             g._keep_log("record.log")
             self.assertIn("line 252", (g.home / "record.log").read_text())

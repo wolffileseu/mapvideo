@@ -82,6 +82,10 @@ _RULES: list[tuple[str, str]] = [
     (r"Fertig – du kannst dieses Fenster schließen\.", "Done – you can close this window."),
     (r"Interner Fehler: ", "Internal error: "),
     (r"ET:Legacy kann die Map nicht laden", "ET: Legacy cannot load the map"),
+    (r"Neuer Versuch ohne das Script der Map \(ohne Missionsziele\)", "Trying again without the map script (no objectives)"),
+    (r"Neuer Versuch ohne Bots – stattdessen Detailaufnahmen", "Trying again without bots – detail shots instead"),
+    (r"Aufnahme fehlgeschlagen: ", "Recording failed: "),
+    (r"In der Datei ist keine Map \(\.bsp\) – vielleicht nur ein Zusatz zu einer Map", "There is no map (.bsp) in this file – maybe it is only an add-on for a map"),
     (r"Das Script der Map hat einen Klammerfehler – für das Video repariert", "The map script has a bracket error – repaired for the video"),
     (r"\(Log: ", "(log: "),
 ]
