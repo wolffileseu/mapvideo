@@ -145,6 +145,9 @@ On laptops with two graphics chips: Windows settings → System → Display →
 Graphics → add daten\etlegacy\etl.exe → Options → „High performance“.
 Image errors: set  encoder = "libx264"  in einstellungen.toml (CPU only,
 slower).
+If the graphics card can do H.265, the finished video is saved as H.265:
+smaller at the same quality, so the upload is faster. If the file also has to
+play in browsers or older programs, set  format = "h264" .
 
 
 LINUX

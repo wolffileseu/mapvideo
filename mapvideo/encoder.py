@@ -17,6 +17,17 @@ PROFILES = {
                 "-c:v libx264 -preset medium -crf {q} -pix_fmt yuv420p"),
 }
 
+# H.265 für die Endfassung, vom selben Hersteller wie der gefundene H.264-Encoder. Bei gleicher Qualität deutlich
+# kleiner, also schneller hochgeladen. Nur mit Grafikkarte: Auf dem Prozessor dauert H.265 ein Vielfaches.
+# Die Zahl für die Qualität bedeutet bei H.265 mehr Qualität als bei H.264 – ohne HEVC_OFFSET würde das Video
+# besser als nötig statt kleiner. "hvc1" ist die Kennung, die Apple-Geräte zum Abspielen brauchen.
+HEVC = {
+    "h264_nvenc": ("hevc_nvenc", "-c:v hevc_nvenc -preset p6 -tune hq -rc vbr -cq {q} -b:v 0 -spatial-aq 1 -pix_fmt yuv420p -tag:v hvc1"),
+    "h264_qsv": ("hevc_qsv", "-c:v hevc_qsv -preset slower -global_quality {q} -pix_fmt nv12 -tag:v hvc1"),
+    "h264_amf": ("hevc_amf", "-c:v hevc_amf -quality quality -rc cqp -qp_i {q} -qp_p {q2} -pix_fmt yuv420p -tag:v hvc1"),
+}
+HEVC_OFFSET = 3
+
 _cache: dict[str, str] = {}
 _broken: set[str] = set()
 
@@ -57,6 +68,36 @@ def detect(ffmpeg: Path, wanted: str = "auto", log=print) -> str:
     log(f"   Video-Encoder: {names.get(chosen, chosen)}")
     _cache[key] = chosen
     return chosen
+
+
+def finals(ffmpeg: Path, enc: str, quality: int, wanted: str = "auto", width: int = 1920, height: int = 1080,
+           log=print) -> list[tuple[str, str]]:
+    """Endfassung: (Name, ffmpeg-Optionen) in der Reihenfolge, in der sie versucht werden.
+
+    Zuerst H.265, wenn die Grafikkarte es in der Größe des Videos wirklich kodiert, dann H.264 mit der
+    Grafikkarte, zuletzt der Prozessor. wanted = "h264" lässt H.265 weg."""
+    todo = []
+    if enc in HEVC and str(wanted).lower() not in ("h264", "h.264") and HEVC[enc][0] not in _broken:
+        name, opts = HEVC[enc]
+        opts = opts.format(q=quality + HEVC_OFFSET, q2=quality + HEVC_OFFSET + 2)
+        key = f"{ffmpeg}|{name}|{width}x{height}"
+        if key not in _cache:
+            try:
+                r = subprocess.run([str(ffmpeg), "-hide_banner", "-v", "error", "-f", "lavfi", "-i",
+                                    f"testsrc2=s={width}x{height}:r=60:d=1", *opts.split(), "-f", "null", "-"],
+                                   capture_output=True, timeout=60)
+                ok = r.returncode == 0
+            except (subprocess.SubprocessError, OSError):
+                ok = False
+            _cache[key] = "ja" if ok else "nein"
+            log("   Format: H.265 (kleinere Datei, schnellerer Upload)" if ok
+                else "   Format: H.264 (die Grafikkarte kann kein H.265)")
+        if _cache[key] == "ja":
+            todo.append((name, opts))
+    todo.append((enc, final(enc, quality)))
+    if enc != "libx264":
+        todo.append(("libx264", final("libx264", quality)))
+    return todo
 
 
 def intermediate(enc: str) -> str:

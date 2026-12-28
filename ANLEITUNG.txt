@@ -133,6 +133,9 @@ Das Programm kodiert das Video mit der Grafikkarte, wenn möglich (NVIDIA NVENC,
 Intel Quick Sync – auch Onboard-Grafik –, AMD AMF). Im Protokoll steht, was
 benutzt wird („Video-Encoder: …“). Treten damit Bildfehler auf, in
 einstellungen.toml  encoder = "libx264"  setzen (nur Prozessor, langsamer).
+Kann die Grafikkarte H.265, wird das fertige Video in H.265 gespeichert: bei
+gleicher Qualität kleiner und schneller hochgeladen. Wer das Video auch in
+Browsern oder älteren Programmen abspielen will, setzt  format = "h264" .
 
 
 LINUX

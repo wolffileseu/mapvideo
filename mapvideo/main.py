@@ -45,6 +45,7 @@ ueberflug_sekunden = 90      # Kamerafahrten über die Map
 gameplay_sekunden = 150      # Bots spielen (ohne Wegpunkte: Detailaufnahmen)
 qualitaet = 18               # 14 = sehr gut/groß, 23 = kleiner
 encoder = "auto"            # auto = Grafikkarte nutzen wenn möglich (NVIDIA/Intel/AMD), "libx264" = nur Prozessor
+format = "auto"             # auto = H.265 (kleinere Datei), wenn die Grafikkarte es kann, sonst H.264. "h264" = immer H.264
 abspann_sekunden = 6
 intro = true                 # Wolffiles-Intro vorn (eigenes: vorlage/intro.mp4)
 
@@ -94,6 +95,8 @@ _EN_COMMENTS = [
     ("# 14 = sehr gut/groß, 23 = kleiner", "# quality: 14 = best/large, 23 = smaller"),
     ("# auto = Grafikkarte nutzen wenn möglich (NVIDIA/Intel/AMD), \"libx264\" = nur Prozessor",
      "# auto = use the graphics card if possible (NVIDIA/Intel/AMD), \"libx264\" = CPU only"),
+    ("# auto = H.265 (kleinere Datei), wenn die Grafikkarte es kann, sonst H.264. \"h264\" = immer H.264",
+     "# auto = H.265 (smaller file) if the graphics card can do it, else H.264. \"h264\" = always H.264"),
     ("abspann_sekunden = 6", "abspann_sekunden = 6         # outro seconds"),
     ("# Wolffiles-Intro vorn (eigenes: vorlage/intro.mp4)", "# Wolffiles intro at the start (own one: vorlage/intro.mp4)"),
     ("# 6 gegen 6", "# number of bots (6 vs 6)"),
@@ -300,17 +303,31 @@ def process(src: Path, base: Path, cfg: dict, log) -> list[Path]:
             final = out_dir / f"{info.mapname}.mp4"
             log("   Schnitt, Titel, Abspann …")
             t = time.time()
-            ed.build(raw, segs, info.title, info.author, info.mapname, final,
-                     music=music,
-                     music_volume=float(cfg["musik"]["lautstaerke"]),
-                     game_sound=bool(cfg["musik"].get("spielsound", False)) or not music,
-                     outro_seconds=float(v["abspann_sekunden"]), vcodec=encoder.final(enc, int(v["qualitaet"])),
-                     gameplay_label="Bot Gameplay", link=link_short, intro=intro_file)
+            tries = encoder.finals(ffmpeg_bin, enc, int(v["qualitaet"]), str(v.get("format", "auto")), w, h, log)
+            for n, (name, vcodec) in enumerate(tries):
+                try:
+                    ed.build(raw, segs, info.title, info.author, info.mapname, final,
+                             music=music,
+                             music_volume=float(cfg["musik"]["lautstaerke"]),
+                             game_sound=bool(cfg["musik"].get("spielsound", False)) or not music,
+                             outro_seconds=float(v["abspann_sekunden"]), vcodec=vcodec,
+                             gameplay_label="Bot Gameplay", link=link_short, intro=intro_file)
+                    if not _video_ok(ffdir, final):
+                        raise RuntimeError(f"{name}: Video nicht lesbar")
+                    break
+                except RuntimeError as e:
+                    # Die Aufnahme ist da und kostet viele Minuten – ein Encoder, der erst beim echten Video
+                    # versagt, darf sie nicht wertlos machen: mit dem nächsten weiter.
+                    if n + 1 == len(tries):
+                        raise
+                    encoder.mark_broken(ffmpeg_bin, name)
+                    reason = (str(e).strip().splitlines() or [""])[-1][:200]
+                    log(f"   {name} hat beim Schnitt versagt: {reason} – neuer Versuch mit {tries[n + 1][0]}")
             best = max(shots, key=lambda s: len(s.frames) if s.kind == "orbit" else 0)
             shot_png = out_dir / f"{info.mapname}_bild.png"
             ed.frame(raw, sum(len(s.frames) for s in shots[:shots.index(best)]) + len(best.frames) // 2, shot_png)
             raw.unlink(missing_ok=True)
-            log(f"   Fertig: {final} (Schnitt {time.time() - t:.0f} s)")
+            log(f"   Fertig: {final} (Schnitt {time.time() - t:.0f} s, {final.stat().st_size / 1e6:.0f} MB)")
 
             yt = cfg["youtube"]
             game_name = wolffiles.GAME_NAMES.get(wf.game if wf and wf.game else "ET", "Wolfenstein: Enemy Territory")
