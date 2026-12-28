@@ -21,11 +21,11 @@ from pathlib import Path
 from . import __version__
 from .bsp import Bsp
 from .camera import Planner
-from .game import Game
+from .game import Game, GameError
 from .pk3 import MapInfo, read_map
 from .setup import clean_game, ensure_ffmpeg, ensure_game
 from .video import Editor, Segment
-from . import wolffiles, encoder
+from . import wolffiles, encoder, scriptfix
 from .i18n import set_lang, tr
 from .thumbnail import PsdTemplate, find_template, split_title
 
@@ -210,6 +210,22 @@ def install_inputs(src: Path, game: Path, log) -> list[Path]:
     return pk3s
 
 
+def fix_script(pk3: Path, mapname: str, game: Path, log) -> bool:
+    """Fehlerhaftes Map-Script repariert neben die pk3s legen (lose Dateien gehen im Spiel vor)."""
+    try:
+        with zipfile.ZipFile(pk3) as z:
+            name = next((n for n in z.namelist() if n.lower() == f"maps/{mapname.lower()}.script"), None)
+            fixed = scriptfix.repair(z.read(name).decode("latin-1")) if name else None
+    except (OSError, zipfile.BadZipFile):
+        return False
+    if fixed is None:
+        return False
+    (game / "etmain" / "maps").mkdir(parents=True, exist_ok=True)
+    (game / "etmain" / "maps" / f"{mapname}.script").write_text(fixed, encoding="latin-1", newline="")
+    log("   Das Script der Map hat einen Klammerfehler – für das Video repariert")
+    return True
+
+
 def process(src: Path, base: Path, cfg: dict, log) -> list[Path]:
     game_dir, home = base / "daten" / "etlegacy", base / "daten" / "home"
     ffdir = ensure_ffmpeg(base / "daten" / "ffmpeg", base / "daten" / "downloads", log)
@@ -269,7 +285,15 @@ def process(src: Path, base: Path, cfg: dict, log) -> list[Path]:
 
             g = Game(game_dir, home, w, h, fps, xvfb=not IS_WIN and not _has_display(), ffmpeg_dir=ffdir, log=log)
             log(f"   Aufnahme läuft ({demo_seconds / (1 if bots else 4) / 60:.1f} Min.) …")
-            g.record(info.mapname, demo_seconds, bots, timescale=1.0 if bots else 4.0)
+            speed = 1.0 if bots else 4.0
+            try:
+                g.record(info.mapname, demo_seconds, bots, timescale=speed)
+            except GameError as e:
+                # Nur wenn das Spiel wirklich am Script scheitert: Manche Scripts sind ebenso schief und laufen trotzdem
+                # (v2base) – die sollen so gespielt werden, wie ihr Autor sie getestet hat.
+                if "G_Script" not in str(e) or not fix_script(pk3, info.mapname, game_dir, log):
+                    raise
+                g.record(info.mapname, demo_seconds, bots, timescale=speed)
             gpu = g.renderer()
             if gpu:
                 soft = any(x in gpu.lower() for x in ("llvmpipe", "softpipe", "software", "gdi generic"))

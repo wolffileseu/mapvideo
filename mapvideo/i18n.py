@@ -50,7 +50,7 @@ _RULES: list[tuple[str, str]] = [
     (r"Rendern …", "Rendering …"),
     (r"Gerendert in (\d+) s", r"Rendered in \1 s"),
     (r"Schnitt, Titel, Abspann …", "Editing, titles, outro …"),
-    (r"Fertig: (.+) \(Schnitt (\d+) s\)", r"Done: \1 (editing \2 s)"),
+    (r"Fertig: (.+) \(Schnitt (\d+) s, (\d+) MB\)", r"Done: \1 (editing \2 s, \3 MB)"),
     (r"Bitte prüfen: (\S+) \(Titel, Tags, Beschreibung\) und (\S+) \(Vorschaubild\)",
      r"Please check: \1 (title, tags, description) and \2 (thumbnail)"),
     (r"in „fertig“ nach Wunsch ändern und speichern – dann hier Enter drücken \(n \+ Enter = nicht hochladen\)\.",
@@ -81,6 +81,8 @@ _RULES: list[tuple[str, str]] = [
     (r"Browser öffnet sich zur YouTube-Anmeldung …", "Your browser opens for the YouTube sign-in …"),
     (r"Fertig – du kannst dieses Fenster schließen\.", "Done – you can close this window."),
     (r"Interner Fehler: ", "Internal error: "),
+    (r"ET:Legacy kann die Map nicht laden", "ET: Legacy cannot load the map"),
+    (r"Das Script der Map hat einen Klammerfehler – für das Video repariert", "The map script has a bracket error – repaired for the video"),
     (r"\(Log: ", "(log: "),
 ]
 _COMPILED = [(re.compile(p), r) for p, r in _RULES]

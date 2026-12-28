@@ -67,7 +67,7 @@ class Game:
         })
         base = [
             "+set", "fs_homepath", str(self.home),
-            "+set", "com_recommendedSet", "1", "+set", "com_introplayed", "1",
+            "+set", "com_recommendedSet", "1", "+set", "com_introplayed", "1", "+set", "logfile", "2",
             "+set", "cl_profile", "mapvideo", "+set", "net_port", str(self.port),
             "+set", "r_mode", "-1", "+set", "r_customwidth", str(self.width), "+set", "r_customheight", str(self.height),
             "+set", "r_fullscreen", "0", "+set", "r_noborder", "1", "+set", "r_swapInterval", "0",
@@ -91,6 +91,7 @@ class Game:
             env["PATH"] = str(self.ffmpeg_dir) + os.pathsep + env.get("PATH", "")
         if not sound:
             env["SDL_AUDIODRIVER"] = "dummy"
+        (self.mod / "etconsole.log").unlink(missing_ok=True)
         logf = open(self.home / logname, "w", encoding="utf-8", errors="replace")
         flags = subprocess.CREATE_NO_WINDOW if IS_WIN and hasattr(subprocess, "CREATE_NO_WINDOW") else 0
         return subprocess.Popen(self._cmd(extra, sound), cwd=self.dir, stdout=logf, stderr=subprocess.STDOUT,
@@ -126,14 +127,41 @@ class Game:
     def rcon(self, cmd: str) -> str | None:
         return self._udp(f"rcon {self.pw} {cmd}")
 
+    def _console(self) -> str:
+        """Was das Spiel geschrieben hat, ohne Farben. etl.exe ist unter Windows ein Fensterprogramm und schreibt
+        nichts nach außen (record.log blieb leer) – darum zusätzlich sein eigenes Protokoll (logfile 2)."""
+        import re
+        try:
+            text = (self.mod / "etconsole.log").read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            return ""
+        return re.sub(r"\x1b\[[0-9;]*m|\^[^^\s]", "", text)
+
+    def _keep_log(self, logname: str) -> None:
+        """Leeres record.log/render.log mit dem Protokoll des Spiels füllen."""
+        f = self.home / logname
+        try:
+            if not f.exists() or not f.stat().st_size:
+                f.write_text(self._console(), encoding="utf-8")
+        except OSError:
+            pass
+
+    def _reason(self) -> str:
+        """Fehlermeldung des Spiels, z. B. ein Fehler im Map-Script."""
+        bad = [l.strip().lstrip("0123456789 ") for l in self._console().splitlines() if "ERROR:" in l or "Server crashed" in l]
+        return ": " + bad[0][:250] if bad else ""
+
     def _wait_up(self, proc: subprocess.Popen, timeout: float = 240) -> None:
         t = time.time()
         while time.time() - t < timeout:
             if proc.poll() is not None:
-                raise GameError("ET:Legacy wurde beim Laden der Map beendet (Log: record.log)")
+                raise GameError(f"ET:Legacy wurde beim Laden der Map beendet{self._reason()} (Log: record.log)")
             r = self._udp("getstatus", 0.5)
             if r and "mapname" in r:
                 return
+            if self._reason():
+                # Der Server ist gescheitert, das Fenster aber noch offen (Hauptmenü) – nicht bis zum Ende warten
+                raise GameError(f"ET:Legacy kann die Map nicht laden{self._reason()} (Log: record.log)")
             time.sleep(1)
         raise GameError("Map lädt nicht (Zeitüberschreitung)")
 
@@ -225,6 +253,7 @@ class Game:
                     proc.wait(15)
                 except subprocess.TimeoutExpired:
                     self._kill(proc)
+            self._keep_log("record.log")
         if not demo_file.exists() or demo_file.stat().st_size < 10000:
             raise GameError("Keine Demo aufgenommen (Log: record.log)")
         return demo_file
@@ -259,6 +288,8 @@ class Game:
         except subprocess.TimeoutExpired:
             self._kill(proc)
             raise GameError("Rendern dauerte zu lange")
+        finally:
+            self._keep_log("render.log")
         self._wait_ffmpeg_done(video)
         if not video.exists() or video.stat().st_size < 100000:
             raise GameError("Kein Video entstanden (Log: render.log, videos/*-log.txt)")

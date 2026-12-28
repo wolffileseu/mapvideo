@@ -113,3 +113,6 @@ def clean_game(game: Path, home: Path) -> None:
             if re.fullmatch(r"pak[0-2]\.pk3", n) or n.startswith("legacy_v"):
                 continue
             f.unlink()
+    # reparierte Map-Scripts der letzten Map (scriptfix.py)
+    for f in (game / "etmain" / "maps").glob("*.script"):
+        f.unlink()
