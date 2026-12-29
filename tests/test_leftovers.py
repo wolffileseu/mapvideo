@@ -11,6 +11,8 @@ from unittest import mock
 
 from mapvideo import game
 
+ARGS = ["-n", "60", "127.0.0.1"] if game.IS_WIN else ["60"]      # läuft eine Minute
+
 
 class LockedConsoleTest(unittest.TestCase):
     def setUp(self):
@@ -35,7 +37,6 @@ class LockedConsoleTest(unittest.TestCase):
         self.assertIn("maps/x.bsp", self.g._reason())
 
 
-@unittest.skipUnless(game.IS_WIN, "nur Windows")
 class LeftoverTest(unittest.TestCase):
     def setUp(self):
         self.dir = Path(tempfile.mkdtemp())
@@ -43,11 +44,12 @@ class LeftoverTest(unittest.TestCase):
 
     def fake(self, folder: str) -> Path:
         (self.dir / folder).mkdir()
-        return Path(shutil.copy(os.path.join(os.environ["SystemRoot"], "System32", "PING.EXE"), self.dir / folder / "etl.exe"))
+        src = os.path.join(os.environ["SystemRoot"], "System32", "PING.EXE") if game.IS_WIN else shutil.which("sleep")
+        return Path(shutil.copy(src, self.dir / folder / "etl.exe"))
 
     def test_only_our_own_game_is_stopped(self):
         ours, foreign = self.fake("ours"), self.fake("foreign")
-        a, b = (subprocess.Popen([str(p), "-n", "60", "127.0.0.1"], stdout=subprocess.DEVNULL) for p in (ours, foreign))
+        a, b = (subprocess.Popen([str(p), *ARGS], stdout=subprocess.DEVNULL) for p in (ours, foreign))
         try:
             self.assertEqual(game.stop_leftovers(ours), 1)
             self.assertIsNotNone(a.wait(5))
@@ -57,11 +59,12 @@ class LeftoverTest(unittest.TestCase):
             b.kill()
             b.wait()
 
+    @unittest.skipUnless(game.IS_WIN, "Job-Objekte gibt es nur unter Windows")
     def test_game_ends_with_us(self):
         exe = self.fake("job")
         # poll() vorher: sonst bewiese "nichts übrig" auch ein Spiel, das nie gestartet ist
         code = ("import subprocess, os, time; from mapvideo import game; "
-                f"p = subprocess.Popen([{str(exe)!r}, '-n', '60', '127.0.0.1'], stdout=subprocess.DEVNULL); "
+                f"p = subprocess.Popen({[str(exe), *ARGS]!r}, stdout=subprocess.DEVNULL); "
                 "game._die_with_us(p); time.sleep(1); os._exit(0 if p.poll() is None else 3)")
         subprocess.run([sys.executable, "-c", code], check=True, cwd=Path(__file__).parent.parent)
         time.sleep(1)

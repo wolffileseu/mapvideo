@@ -26,13 +26,22 @@ def prefer_dgpu(exe: Path) -> bool:
 
 
 def stop_leftovers(exe: Path) -> int:
-    """Windows: hängengebliebene Spiele aus UNSEREM Ordner beenden, Anzahl zurückgeben.
+    """Hängengebliebene Spiele aus UNSEREM Ordner beenden, Anzahl zurückgeben.
 
     Wird das Programm geschlossen, während das Spiel läuft, bleibt etl.exe übrig. Es hält etconsole.log fest
-    (WinError 32 bei jeder weiteren Map) und belegt den Port. Verglichen wird der volle Pfad – ein ET:Legacy,
+    (WinError 32 bei jeder weiteren Map) und belegt den Port
+    (das neue Spiel weicht dann aus, wir fragen das alte: "Map lädt nicht"). Verglichen wird der volle Pfad – ein ET:Legacy,
     das der Nutzer selbst spielt, liegt woanders und bleibt unberührt."""
     if not IS_WIN:
-        return 0
+        stopped = 0
+        for link in Path("/proc").glob("[0-9]*/exe"):
+            try:
+                if os.path.samefile(link, exe):
+                    os.kill(int(link.parent.name), 9)
+                    stopped += 1
+            except OSError:         # fremder oder gerade beendeter Prozess
+                pass
+        return stopped
     import ctypes
     from ctypes import wintypes as w
 

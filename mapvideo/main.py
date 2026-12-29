@@ -248,7 +248,7 @@ def process(src: Path, base: Path, cfg: dict, log) -> list[Path]:
     ensure_game(game_dir, base / "daten" / "downloads", log)
     from .game import prefer_dgpu, stop_leftovers
     # vor dem Aufräumen: ein noch laufendes Spiel hält pk3s und Protokoll fest (WinError 32)
-    if stop_leftovers(game_dir / "etl.exe"):
+    if stop_leftovers(Game(game_dir, home).exe):
         log("   Ein altes ET:Legacy lief noch im Hintergrund – beendet")
     clean_game(game_dir, home)
     prefer_dgpu(game_dir / "etl.exe")
