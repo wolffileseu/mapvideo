@@ -25,6 +25,91 @@ def prefer_dgpu(exe: Path) -> bool:
         return False
 
 
+def stop_leftovers(exe: Path) -> int:
+    """Windows: hängengebliebene Spiele aus UNSEREM Ordner beenden, Anzahl zurückgeben.
+
+    Wird das Programm geschlossen, während das Spiel läuft, bleibt etl.exe übrig. Es hält etconsole.log fest
+    (WinError 32 bei jeder weiteren Map) und belegt den Port. Verglichen wird der volle Pfad – ein ET:Legacy,
+    das der Nutzer selbst spielt, liegt woanders und bleibt unberührt."""
+    if not IS_WIN:
+        return 0
+    import ctypes
+    from ctypes import wintypes as w
+
+    class Entry(ctypes.Structure):      # PROCESSENTRY32W
+        _fields_ = [("dwSize", w.DWORD), ("cntUsage", w.DWORD), ("th32ProcessID", w.DWORD),
+                    ("th32DefaultHeapID", ctypes.c_size_t), ("th32ModuleID", w.DWORD), ("cntThreads", w.DWORD),
+                    ("th32ParentProcessID", w.DWORD), ("pcPriClassBase", w.LONG), ("dwFlags", w.DWORD),
+                    ("szExeFile", w.WCHAR * 260)]
+
+    k = ctypes.WinDLL("kernel32", use_last_error=True)
+    k.CreateToolhelp32Snapshot.restype = k.OpenProcess.restype = w.HANDLE
+    k.CreateToolhelp32Snapshot.argtypes = [w.DWORD, w.DWORD]
+    k.OpenProcess.argtypes = [w.DWORD, w.BOOL, w.DWORD]
+    k.Process32FirstW.argtypes = k.Process32NextW.argtypes = [w.HANDLE, ctypes.POINTER(Entry)]
+    k.QueryFullProcessImageNameW.argtypes = [w.HANDLE, w.DWORD, w.LPWSTR, ctypes.POINTER(w.DWORD)]
+    k.TerminateProcess.argtypes = [w.HANDLE, w.UINT]
+    k.WaitForSingleObject.argtypes = [w.HANDLE, w.DWORD]
+    k.CloseHandle.argtypes = [w.HANDLE]
+    snap = k.CreateToolhelp32Snapshot(2, 0)     # TH32CS_SNAPPROCESS
+    if not snap or snap == w.HANDLE(-1).value:
+        return 0
+    pids, e = [], Entry()
+    e.dwSize = ctypes.sizeof(Entry)
+    more = k.Process32FirstW(snap, ctypes.byref(e))
+    while more:
+        if e.szExeFile.lower() == exe.name.lower():
+            pids.append(e.th32ProcessID)
+        more = k.Process32NextW(snap, ctypes.byref(e))
+    k.CloseHandle(snap)
+    stopped = 0
+    for pid in pids:
+        h = k.OpenProcess(0x1000 | 0x0001 | 0x00100000, False, pid)     # Pfad abfragen, beenden, warten
+        if not h:
+            continue
+        buf, size = ctypes.create_unicode_buffer(32768), w.DWORD(32768)
+        try:
+            if (k.QueryFullProcessImageNameW(h, 0, buf, ctypes.byref(size))
+                    and os.path.samefile(buf.value, exe) and k.TerminateProcess(h, 1)):
+                k.WaitForSingleObject(h, 10000)     # erst danach sind die Dateien wirklich frei
+                stopped += 1
+        except OSError:
+            pass
+        finally:
+            k.CloseHandle(h)
+    return stopped
+
+
+def _die_with_us(proc: subprocess.Popen) -> None:
+    """Windows: Das Spiel (samt seinem ffmpeg) endet mit diesem Programm, auch wenn nur das Fenster geschlossen wird.
+    Ein „Job“ mit KILL_ON_JOB_CLOSE erledigt das: Windows schließt unser Handle beim Ende, egal wie es kommt."""
+    if not IS_WIN:
+        return
+    import ctypes
+    from ctypes import wintypes as w
+    global _job
+    k = ctypes.WinDLL("kernel32", use_last_error=True)
+    k.CreateJobObjectW.restype = w.HANDLE
+    k.CreateJobObjectW.argtypes = [ctypes.c_void_p, w.LPCWSTR]
+    k.SetInformationJobObject.argtypes = [w.HANDLE, ctypes.c_int, ctypes.c_void_p, w.DWORD]
+    k.AssignProcessToJobObject.argtypes = [w.HANDLE, w.HANDLE]
+    if _job is None:
+        class Limits(ctypes.Structure):     # JOBOBJECT_EXTENDED_LIMIT_INFORMATION
+            _fields_ = [("times", ctypes.c_int64 * 2), ("LimitFlags", w.DWORD), ("ws", ctypes.c_size_t * 2),
+                        ("ActiveProcessLimit", w.DWORD), ("Affinity", ctypes.c_size_t), ("prio", w.DWORD * 2),
+                        ("io", ctypes.c_uint64 * 6), ("mem", ctypes.c_size_t * 4)]
+        lim = Limits()
+        lim.LimitFlags = 0x2000             # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+        job = k.CreateJobObjectW(None, None)
+        if not job or not k.SetInformationJobObject(job, 9, ctypes.byref(lim), ctypes.sizeof(lim)):
+            return
+        _job = job                          # nie schließen: das Schließen beendet das Spiel
+    k.AssignProcessToJobObject(_job, int(proc._handle))
+
+
+_job = None
+
+
 class GameError(RuntimeError):
     pass
 
@@ -91,11 +176,27 @@ class Game:
             env["PATH"] = str(self.ffmpeg_dir) + os.pathsep + env.get("PATH", "")
         if not sound:
             env["SDL_AUDIODRIVER"] = "dummy"
-        (self.mod / "etconsole.log").unlink(missing_ok=True)
+        self._drop_console()
         logf = open(self.home / logname, "w", encoding="utf-8", errors="replace")
         flags = subprocess.CREATE_NO_WINDOW if IS_WIN and hasattr(subprocess, "CREATE_NO_WINDOW") else 0
-        return subprocess.Popen(self._cmd(extra, sound), cwd=self.dir, stdout=logf, stderr=subprocess.STDOUT,
+        proc = subprocess.Popen(self._cmd(extra, sound), cwd=self.dir, stdout=logf, stderr=subprocess.STDOUT,
                                 env=env, creationflags=flags, start_new_session=not IS_WIN)
+        _die_with_us(proc)
+        return proc
+
+    def _drop_console(self) -> None:
+        """Protokoll des vorigen Laufs löschen – sonst läse _reason() dessen Fehler. Windows gibt Dateien nach dem
+        Ende eines Programms (oder während der Virenprüfung) manchmal erst verzögert frei: kurz warten, ein
+        hängendes altes Spiel beenden, und erst dann mit einer verständlichen Meldung aufgeben."""
+        for n in range(20):
+            try:
+                (self.mod / "etconsole.log").unlink(missing_ok=True)
+                return
+            except PermissionError:
+                stop_leftovers(self.exe)
+                time.sleep(0.5)
+        raise GameError("Ein altes ET:Legacy läuft noch und lässt sich nicht beenden – bitte im Task-Manager etl.exe "
+                        "beenden oder den PC neu starten")
 
     @staticmethod
     def _kill(proc: subprocess.Popen) -> None:
@@ -151,8 +252,13 @@ class Game:
         Nur diese eine Meldung zählt: "ERROR: …" schreibt das Spiel auch bei Kleinigkeiten (fehlender Ton, Tippfehler
         in der objdata), und die Map läuft trotzdem (nkcomplex_b3, quickie)."""
         import re
-        m = re.search(r"Server (?:fatal )?crashed: ([^\n]+)", self._console())
-        return ": " + m.group(1).strip(" -")[:250] if m else ""
+        text = self._console()
+        m = re.search(r"Server (?:fatal )?crashed: ([^\n]+)", text)
+        if m:
+            return ": " + m.group(1).strip(" -")[:250]
+        # Map-Datei fehlt: Das Spiel bleibt dann ohne Fehler im Hauptmenü stehen
+        m = re.search(r"Can't find map ([^\n]+)", text)
+        return ": " + m.group(0).strip()[:250] if m else ""
 
     def _wait_up(self, proc: subprocess.Popen, timeout: float = 240) -> None:
         t = time.time()

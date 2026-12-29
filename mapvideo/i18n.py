@@ -87,6 +87,9 @@ _RULES: list[tuple[str, str]] = [
     (r"Aufnahme fehlgeschlagen: ", "Recording failed: "),
     (r"In der Datei ist keine Map \(\.bsp\) – vielleicht nur ein Zusatz zu einer Map", "There is no map (.bsp) in this file – maybe it is only an add-on for a map"),
     (r"Das Script der Map hat einen Klammerfehler – für das Video repariert", "The map script has a bracket error – repaired for the video"),
+    (r"Ein altes ET:Legacy lief noch im Hintergrund – beendet", "An old ET: Legacy was still running in the background – stopped"),
+    (r"Ein altes ET:Legacy läuft noch und lässt sich nicht beenden – bitte im Task-Manager etl\.exe beenden oder den PC neu starten",
+     "An old ET: Legacy is still running and cannot be stopped – please end etl.exe in the Task Manager or restart the PC"),
     (r"\(Log: ", "(log: "),
 ]
 _COMPILED = [(re.compile(p), r) for p, r in _RULES]

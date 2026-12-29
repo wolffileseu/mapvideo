@@ -246,8 +246,11 @@ def process(src: Path, base: Path, cfg: dict, log) -> list[Path]:
     game_dir, home = base / "daten" / "etlegacy", base / "daten" / "home"
     ffdir = ensure_ffmpeg(base / "daten" / "ffmpeg", base / "daten" / "downloads", log)
     ensure_game(game_dir, base / "daten" / "downloads", log)
+    from .game import prefer_dgpu, stop_leftovers
+    # vor dem Aufräumen: ein noch laufendes Spiel hält pk3s und Protokoll fest (WinError 32)
+    if stop_leftovers(game_dir / "etl.exe"):
+        log("   Ein altes ET:Legacy lief noch im Hintergrund – beendet")
     clean_game(game_dir, home)
-    from .game import prefer_dgpu
     prefer_dgpu(game_dir / "etl.exe")
     for ff in ffdir.glob("ffmpeg*"):
         prefer_dgpu(ff)
@@ -261,9 +264,13 @@ def process(src: Path, base: Path, cfg: dict, log) -> list[Path]:
     infos = [(pk3, info) for pk3 in pk3s for info in read_map(pk3)]
     if not infos:
         raise RuntimeError("In der Datei ist keine Map (.bsp) – vielleicht nur ein Zusatz zu einer Map")
+    same_file: dict[Path, wolffiles.WfFile] = {}
     for pk3, info in infos:
         log(f"Map {info.mapname} – „{info.title}“" + (f" von {info.author}" if info.author else ""))
-        wf = wolffiles.by_map(info.mapname)
+        # zweite Map derselben Datei (…_noon): Wolffiles kennt je Datei nur einen Mapnamen – gleiche Seite nehmen
+        wf = wolffiles.by_map(info.mapname) or same_file.get(pk3)
+        if wf:
+            same_file.setdefault(pk3, wf)
         log(f"   Wolffiles: {wf.url}" if wf else "   Auf Wolffiles nicht gefunden – Link auf die Startseite")
         link = wf.url if wf else "https://wolffiles.eu"
         link_short = wf.short_url if wf else "wolffiles.eu"
@@ -429,7 +436,13 @@ def process(src: Path, base: Path, cfg: dict, log) -> list[Path]:
             with open(meta, "a", encoding="utf-8") as f:
                 f.write(f"\nYouTube: {url}\n")
         results.append(final)
-        pk3.unlink(missing_ok=True)  # Installation wieder sauber
+    # Erst wenn ALLE Maps fertig sind: In einer pk3 können mehrere stecken (battlefield_of_nightmare und …_noon).
+    # Früher wurde sie schon nach der ersten gelöscht – die zweite Map fehlte dem Spiel dann, es blieb im Menü stehen.
+    for pk3 in pk3s:
+        try:
+            pk3.unlink(missing_ok=True)
+        except OSError:
+            pass        # noch gesperrt: clean_game räumt vor der nächsten Map auf
     return results
 
 
